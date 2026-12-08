@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"go/format"
 	"os"
 	"os/exec"
 	"path"
@@ -99,9 +100,13 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 			continue
 		}
 		seen[file] = true
-		if !matchAny(exempt, file) && !matchAny(plan.Paths, file) {
-			result.OutOfScope = append(result.OutOfScope, file)
+		if matchAny(exempt, file) || matchAny(plan.Paths, file) {
+			continue
 		}
+		if strings.HasSuffix(file, ".go") && gofmtOnly(ctx, dir, mergeBase, file) {
+			continue
+		}
+		result.OutOfScope = append(result.OutOfScope, file)
 	}
 	sort.Strings(result.OutOfScope)
 
@@ -117,6 +122,29 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// gofmtOnly reports whether file differs from its merge-base version only by
+// formatting: both versions format to the same source and the current one is
+// already gofmt-clean. A file that is new, deleted, or does not parse is not.
+func gofmtOnly(ctx context.Context, dir, mergeBase, file string) bool {
+	before, err := git(ctx, dir, "show", mergeBase+":"+file)
+	if err != nil {
+		return false
+	}
+	after, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		return false
+	}
+	formattedBefore, err := format.Source([]byte(before))
+	if err != nil {
+		return false
+	}
+	formattedAfter, err := format.Source(after)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(formattedBefore, formattedAfter) && bytes.Equal(after, formattedAfter)
 }
 
 // worktreesDir holds a repo's per-ticket git worktrees, each named for its

@@ -21,6 +21,9 @@ Exempt from paths: the plan file itself, concepts.yaml, and the globs in
 .tix/check-exempt (one per line; go.mod and go.sum when the file is absent).
 concepts.yaml may only add concepts the plan declares in new_concepts.
 
+A modified .go file outside paths is also exempt when its only change is
+gofmt formatting. New, deleted, and unparseable files are not.
+
 Exits non-zero listing each violation. Meant to run from the done hook.`,
 	Args:              cobra.ExactArgs(1),
 	PersistentPreRunE: initDB,
