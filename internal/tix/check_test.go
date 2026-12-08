@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -83,6 +84,73 @@ func TestCheck(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("Check() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGofmtOnly(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	const clean = "package a\n\nfunc F() int {\n\treturn 1\n}\n"
+	const messy = "package a\n\nfunc F() int {\nreturn   1\n}\n"
+	tests := []struct {
+		name   string
+		before string // "" means the file is new
+		after  string // "" means the file is deleted
+		commit bool
+		want   bool
+	}{
+		{"formatting only, uncommitted", messy, clean, false, true},
+		{"formatting only, committed", messy, clean, true, true},
+		{"formatting and code change", messy, "package a\n\nfunc F() int {\n\treturn 2\n}\n", false, false},
+		{"still not gofmt-clean", messy, messy + "\n\n", false, false},
+		{"new file", "", clean, false, false},
+		{"deleted file", clean, "", false, false},
+		{"unparseable before", "package a\nfunc {", clean, false, false},
+		{"unparseable after", clean, "package a\nfunc {", false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			run := func(args ...string) string {
+				t.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir = repo
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			file := filepath.Join(repo, "a.go")
+			run("init", "-q", "-b", "main")
+			run("config", "user.email", "t@example.com")
+			run("config", "user.name", "t")
+			if err := os.WriteFile(filepath.Join(repo, "keep"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.before != "" {
+				if err := os.WriteFile(file, []byte(tc.before), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("add", ".")
+			run("commit", "-q", "-m", "init")
+			base := run("rev-parse", "HEAD")
+			if tc.after == "" {
+				if err := os.Remove(file); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(file, []byte(tc.after), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tc.commit {
+				run("commit", "-q", "-am", "fmt")
+			}
+			if got := gofmtOnly(context.Background(), repo, base, "a.go"); got != tc.want {
+				t.Fatalf("gofmtOnly() = %v, want %v", got, tc.want)
 			}
 		})
 	}
