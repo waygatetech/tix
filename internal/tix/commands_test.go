@@ -1225,6 +1225,92 @@ func TestEditRejectsSelfAndCyclicParents(t *testing.T) {
 	}
 }
 
+func TestEpicsAreOneLevelDeep(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "acme")
+
+	top, err := Add("top epic", "body", 2, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add(top): %v", err)
+	}
+	child, err := Add("child", "body", 2, "acme", &top)
+	if err != nil {
+		t.Fatalf("Add(child): %v", err)
+	}
+	loose, err := Add("loose", "body", 2, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add(loose): %v", err)
+	}
+
+	tests := []struct {
+		name string
+		run  func() error
+		want string
+	}{
+		{"add under a child", func() error {
+			_, err := Add("grandchild", "body", 2, "acme", &child)
+			return err
+		}, "one level deep"},
+		{"edit a ticket under a child", func() error {
+			_, err := Edit(loose, EditOptions{ParentID: &child})
+			return err
+		}, "one level deep"},
+		{"edit an epic into a child", func() error {
+			other, err := Add("other epic", "body", 2, "acme", nil)
+			if err != nil {
+				return err
+			}
+			_, err = Edit(top, EditOptions{ParentID: &other})
+			return err
+		}, "epic with 1 children"},
+		{"siblings under the same epic", func() error {
+			_, err := Add("sibling", "body", 2, "acme", &top)
+			return err
+		}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.run()
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestAlreadyNestedTicketsStillWork(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "acme")
+
+	top, _ := Add("top", "body", 2, "acme", nil)
+	mid, _ := Add("mid", "body", 2, "acme", &top)
+	leaf, _ := Add("leaf", "body", 2, "acme", nil)
+	// Nesting from before the one-level rule.
+	if _, err := db.Exec(`UPDATE tickets SET parent_id = ? WHERE id = ?`, mid, leaf); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Show(leaf); err != nil {
+		t.Fatalf("Show(nested): %v", err)
+	}
+	title := "renamed"
+	if _, err := Edit(leaf, EditOptions{Title: &title}); err != nil {
+		t.Fatalf("Edit(nested title): %v", err)
+	}
+	if _, err := Edit(mid, EditOptions{ClearParent: true}); err != nil {
+		t.Fatalf("Edit(clear parent of a middle epic): %v", err)
+	}
+	if _, err := Edit(leaf, EditOptions{ClearParent: true}); err != nil {
+		t.Fatalf("Edit(clear nested parent): %v", err)
+	}
+}
+
 func TestMissingTicketErrors(t *testing.T) {
 	setupTestDB(t)
 	newProjects(t, "acme")

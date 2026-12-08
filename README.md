@@ -301,6 +301,8 @@ The plan JSON hooks receive carries tix's fields (`ticket`, `concepts`, `new_con
 
 A plan can set `epic: <key>-<id>` to work inside another ticket's approved plan. `tix plan` refuses the plan unless that ticket's plan is approved. The hook then receives the epic's frontmatter as `epic` instead of the ref, and the plan ignores concept leases held by the epic. The default `hooks/plan-hook` makes a plan tier 0 when its concepts, new concepts, and contracts all fall within the epic's and it adds no decisions. A tier 0 plan that names an epic records `inherited_from` on its review, and `tix stats --by tier` reports those tickets in an `inherited` row, so you can tell whether the epic's envelope is too loose.
 
+Epics are one level deep: an epic has children, and those children have none. `tix add --parent` and `tix edit --parent` refuse a parent that already has a parent, and refuse giving a parent to a ticket that has children. `tix plan` refuses an `epic` that is itself a child, or whose own plan names an epic. To split a child, add the new tickets under the same epic, as its siblings. Tickets that were nested before this rule can still be shown, edited and closed.
+
 `tix` also ships an MCP server as the `tix mcp` subcommand, so agents like Claude Desktop can call ticket operations directly as tools instead of shelling out to the CLI. No extra binary to install — see [mcp/README.md](mcp/README.md).
 
 ### Token cost: CLI vs. MCP
