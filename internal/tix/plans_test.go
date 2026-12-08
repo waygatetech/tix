@@ -313,6 +313,18 @@ func TestPlanEpic(t *testing.T) {
 		}, "epic: " + epicRef + "\nconcepts: [auth]\nnew_concepts: [billing]\ncontracts_changed: [api]\n", "", 0, epicRef},
 		{"outside the envelope tiers normally", nil, "epic: " + epicRef + "\nconcepts: [auth]\ncontracts_changed: [schema]\n", "", 2, ""},
 		{"own decisions tier normally", nil, "epic: " + epicRef + "\nconcepts: [auth]\ndecisions: [{q: which}]\n", "", 1, ""},
+		{"epic that is itself a child", func() error {
+			// Nesting from before the one-level rule: the epic has a parent.
+			_, err := db.Exec(`UPDATE tickets SET parent_id = ? WHERE id = ?`, add(), epic)
+			return err
+		}, "epic: " + epicRef + "\nconcepts: [auth]\n", "one level deep", 0, ""},
+		{"epic whose plan names an epic", func() error {
+			if _, err := db.Exec(`UPDATE tickets SET parent_id = NULL WHERE id = ?`, epic); err != nil {
+				return err
+			}
+			_, err := db.Exec(`UPDATE tickets SET plan = json_set(plan, '$.epic', 'fe-1') WHERE id = ?`, epic)
+			return err
+		}, "epic: " + epicRef + "\nconcepts: [auth]\n", "one level deep", 0, ""},
 	}
 	for _, step := range steps {
 		t.Run(step.name, func(t *testing.T) {

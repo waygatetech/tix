@@ -178,14 +178,20 @@ func noSuchTicket(id any) error {
 // checkParent reports whether id can be used as a parent for a ticket in
 // project: the ticket must exist and belong to the same project, since a
 // child grouped under a parent in another project's backlog would be
-// invisible to anyone scoped to either one.
+// invisible to anyone scoped to either one. Epics are one level deep, so the
+// parent must not have a parent of its own: nested epics make concept leases
+// conflict, since the plan's epic exemption covers only one ticket.
 func checkParent(id string, project string) error {
 	var parentProject string
-	if err := db.QueryRow(`SELECT project FROM tickets WHERE id = ?`, id).Scan(&parentProject); err != nil {
+	var grandparent sql.NullString
+	if err := db.QueryRow(`SELECT project, parent_id FROM tickets WHERE id = ?`, id).Scan(&parentProject, &grandparent); err != nil {
 		return noSuchTicket(id)
 	}
 	if parentProject != project {
 		return fmt.Errorf("parent ticket %s belongs to project %q, not %q", id, parentProject, project)
+	}
+	if grandparent.Valid {
+		return fmt.Errorf("ticket %s is already a child of %s, and epics are one level deep: to split a child, add the new tickets under the same epic %s, as its siblings", id, grandparent.String, grandparent.String)
 	}
 	return nil
 }
@@ -1364,13 +1370,22 @@ func Edit(id string, options EditOptions) (Ticket, error) {
 			}
 			project = current.Project
 		}
-		if err := checkParent(*options.ParentID, project); err != nil {
-			return Ticket{}, err
-		}
+		// The cycle check runs before checkParent's depth check so a cycle gets
+		// its own, more specific message.
 		if cyclic, err := descendsFrom(*options.ParentID, id); err != nil {
 			return Ticket{}, err
 		} else if cyclic {
 			return Ticket{}, fmt.Errorf("setting parent to %s would create a cycle", *options.ParentID)
+		}
+		if err := checkParent(*options.ParentID, project); err != nil {
+			return Ticket{}, err
+		}
+		var children int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM tickets WHERE parent_id = ?`, id).Scan(&children); err != nil {
+			return Ticket{}, fmt.Errorf("counting children of %s: %w", id, err)
+		}
+		if children > 0 {
+			return Ticket{}, fmt.Errorf("ticket %s is an epic with %d children, and epics are one level deep: it cannot also be a child. Add the new tickets under %s as siblings instead", id, children, *options.ParentID)
 		}
 		sets = append(sets, `parent_id = ?`)
 		args = append(args, *options.ParentID)

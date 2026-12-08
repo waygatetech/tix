@@ -376,6 +376,15 @@ func approvedEpic(childID string, ref string) (string, *Plan, error) {
 	if epic.Plan == nil || epic.Plan.Review == nil || epic.Plan.Review.State != ReviewApproved {
 		return "", nil, fmt.Errorf("epic %s has no approved plan; plan and approve it first", ref)
 	}
+	// Epics are one level deep. The lease check exempts only the epic a plan
+	// names, so an epic that is itself part of another epic would conflict
+	// with its own parent's leases.
+	if epic.ParentID != nil {
+		return "", nil, fmt.Errorf("epic %s is a child of %s, and epics are one level deep: name %s as the epic and add new tickets under it as siblings", ref, *epic.ParentID, *epic.ParentID)
+	}
+	if epic.Plan.Epic != "" {
+		return "", nil, fmt.Errorf("epic %s names %s as its own epic, and epics are one level deep: name %s as the epic instead", ref, epic.Plan.Epic, epic.Plan.Epic)
+	}
 	return epicID, epic.Plan, nil
 }
 

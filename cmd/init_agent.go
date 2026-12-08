@@ -72,6 +72,7 @@ Use `+"`TIX_DB=%s tix`"+`.
 - Change only files the plan's paths cover; `+"`tix check ID`"+` lists violations.
 - Fetch full details only when needed with `+"`tix show ID`"+`.
 - List narrow backlogs with `+"`tix list --project %s --status open --limit 10`"+`.
+- Epics are one level deep: a child cannot be an epic. To split a child, add the new tickets with `+"`--parent`"+` set to the same epic, as its siblings.
 - Check for one that already exists with `+"`tix search --project %s TERM`"+` before filing.
 - Add follow-up tickets with `+"`tix add --project %s --body-file PATH --priority N TITLE`"+`.
 - After verification, close work with `+"`tix done ID`"+` (run `+"`tix check ID`"+` first unless a done hook does).

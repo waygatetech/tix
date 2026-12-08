@@ -64,7 +64,9 @@ the epic's generated id:
 
 `parent_index` must point to an earlier item, which keeps the batch order
 unambiguous and prevents cycles. To file new tickets under an epic that already
-exists, use `parent_id` instead.
+exists, use `parent_id` instead. Epics are one level deep: a parent cannot
+itself have a parent, so a child is never an epic. To split a child, file the
+new tickets under the same epic, as its siblings.
 
 Dependencies work the same way: `depends_on_indexes` names earlier tickets in
 the batch, `depends_on_ids` names existing ones, and a ticket with unfinished
