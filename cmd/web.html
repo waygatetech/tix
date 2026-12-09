@@ -534,20 +534,39 @@
     });
   });
 
+  // navigator.clipboard only exists on localhost or HTTPS, so fall back to a
+  // hidden textarea and execCommand for other origins.
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      document.body.removeChild(area);
+      if (ok) { resolve(); } else { reject(new Error("copy failed")); }
+    });
+  }
+
   // Clicking a ticket ID copies it instead of expanding the row.
   rows.forEach(function (row) {
     var ref = row.querySelector("td.ref");
     ref.title = "Click to copy";
-    ref.style.cursor = "copy";
     ref.addEventListener("click", function (e) {
       e.stopPropagation();
       var text = ref.dataset.ref || ref.textContent.trim();
       ref.dataset.ref = text;
-      navigator.clipboard.writeText(text).then(function () {
+      copyText(text).then(function () {
         ref.textContent = "copied";
-        setTimeout(function () { ref.textContent = text; }, 800);
       }, function () {
         ref.textContent = "copy failed";
+      }).then(function () {
         setTimeout(function () { ref.textContent = text; }, 800);
       });
     });
