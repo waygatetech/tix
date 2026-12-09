@@ -59,6 +59,12 @@ type StatsGroup struct {
 	Tiers               map[string]int `json:"tiers,omitempty"`
 	AwaitingReviewHours float64        `json:"awaiting_review_hours"`
 	QueueDepth          *int           `json:"queue_depth,omitempty"`
+	// Filed, Splits, and SplitRate are set on the report total only: tickets
+	// created in the window, how many were split off another ticket, and their
+	// ratio.
+	Filed     int     `json:"filed"`
+	Splits    int     `json:"splits"`
+	SplitRate float64 `json:"split_rate"`
 
 	tickets map[string]bool
 	cycles  []float64
@@ -193,6 +199,11 @@ func BuildStats(q StatsQuery) (Stats, error) {
 	}
 
 	stats := Stats{Project: q.Project, Since: q.Since, By: q.By, Total: total.finish(states)}
+	stats.Total.Filed, stats.Total.Splits, err = loadSplitCounts(q.Project, q.Since)
+	if err != nil {
+		return Stats{}, err
+	}
+	stats.Total.SplitRate = ratio(stats.Total.Splits, stats.Total.Filed)
 	keys := make([]string, 0, len(groups))
 	for k := range groups {
 		keys = append(keys, k)
@@ -363,6 +374,19 @@ func loadStatsEvents(project string) ([]statsEvent, error) {
 		return nil, fmt.Errorf("loading events: %w", err)
 	}
 	return events, nil
+}
+
+// loadSplitCounts counts tickets created since the cutoff and how many of them
+// were split off another ticket. There is no create event, so this reads the
+// tickets table; a removed ticket is not counted.
+func loadSplitCounts(project string, since time.Time) (filed, splits int, err error) {
+	err = db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(split_from IS NOT NULL), 0) FROM tickets
+		WHERE (? = '' OR project = ?) AND created_at >= ?`,
+		project, project, since.UTC().Format("2006-01-02 15:04:05")).Scan(&filed, &splits)
+	if err != nil {
+		return 0, 0, fmt.Errorf("counting split tickets: %w", err)
+	}
+	return filed, splits, nil
 }
 
 // loadStatsConcepts maps tickets to the concepts their current plan declares.

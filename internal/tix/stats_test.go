@@ -183,3 +183,75 @@ func TestBuildStatsInherited(t *testing.T) {
 		t.Fatalf("reopen rate by tier = %v, want %v", reopens, want)
 	}
 }
+
+func TestBuildStatsSplits(t *testing.T) {
+	old := time.Now().UTC().Add(-48 * time.Hour).Format("2006-01-02 15:04:05")
+	tests := []struct {
+		name       string
+		project    string
+		plain      int // tickets filed in acme without a split origin
+		splits     int // tickets filed in acme as pieces of another
+		zenPlain   int
+		backdate   int // acme plain tickets created before the window
+		wantFiled  int
+		wantSplits int
+		wantRate   float64
+	}{
+		{"no splits is zero", "acme", 3, 0, 0, 0, 3, 0, 0},
+		{"no tickets is zero", "acme", 0, 0, 0, 0, 0, 0, 0},
+		{"half split", "acme", 2, 2, 0, 0, 4, 2, 0.5},
+		{"project filter excludes others", "acme", 1, 1, 5, 0, 2, 1, 0.5},
+		{"all projects", "", 1, 1, 2, 0, 4, 1, 0.25},
+		{"window excludes older tickets", "acme", 3, 1, 0, 2, 2, 1, 0.5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestDB(t)
+			newProjects(t, "acme", "zen")
+			parents := map[string]string{}
+			for _, p := range []string{"acme", "zen"} {
+				id, err := Add("parent", "", 1, p, nil)
+				if err != nil {
+					t.Fatalf("Add parent: %v", err)
+				}
+				// The parent predates the window so it does not count.
+				if _, err := db.Exec(`UPDATE tickets SET created_at = ? WHERE id = ?`, old, id); err != nil {
+					t.Fatalf("backdate parent: %v", err)
+				}
+				parents[p] = id
+			}
+			for i := 0; i < tt.plain; i++ {
+				id, err := Add("plain", "", 1, "acme", nil)
+				if err != nil {
+					t.Fatalf("Add: %v", err)
+				}
+				if i < tt.backdate {
+					if _, err := db.Exec(`UPDATE tickets SET created_at = ? WHERE id = ?`, old, id); err != nil {
+						t.Fatalf("backdate: %v", err)
+					}
+				}
+			}
+			for i := 0; i < tt.splits; i++ {
+				parent := parents["acme"]
+				if _, err := AddSplit("piece", "", 1, "acme", nil, &parent); err != nil {
+					t.Fatalf("AddSplit: %v", err)
+				}
+			}
+			for i := 0; i < tt.zenPlain; i++ {
+				if _, err := Add("zen", "", 1, "zen", nil); err != nil {
+					t.Fatalf("Add zen: %v", err)
+				}
+			}
+
+			stats, err := BuildStats(StatsQuery{Project: tt.project, Since: time.Now().UTC().Add(-24 * time.Hour)})
+			if err != nil {
+				t.Fatalf("BuildStats: %v", err)
+			}
+			got := stats.Total
+			if got.Filed != tt.wantFiled || got.Splits != tt.wantSplits || got.SplitRate != tt.wantRate {
+				t.Errorf("filed/splits/rate = %d/%d/%v, want %d/%d/%v",
+					got.Filed, got.Splits, got.SplitRate, tt.wantFiled, tt.wantSplits, tt.wantRate)
+			}
+		})
+	}
+}
