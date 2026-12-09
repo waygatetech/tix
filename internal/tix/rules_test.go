@@ -42,6 +42,7 @@ func TestRulesCoverValidatorChecks(t *testing.T) {
 		{name: "missing estimate", err: warningErr("b"), want: "estimate-missing"},
 		{name: "oversized estimate", err: warningErr("## Estimate\n700 lines.\n"), want: "estimate-over-limit"},
 		{name: "overlong scope", err: warningErr("## Estimate\n10 lines.\n## Scope\n" + strings.Repeat("- x\n", 7)), want: "scope-too-long"},
+		{name: "schema and ui scope", err: warningErr("## Estimate\n10 lines.\n## Scope\n- Add a migration\n- Build a screen\n"), want: "schema-ui-mix"},
 	}
 	raised := map[string]bool{}
 	for _, tt := range tests {
@@ -169,12 +170,43 @@ func TestCheckDraftWarnings(t *testing.T) {
 	}
 }
 
+func TestCheckSchemaUIMix(t *testing.T) {
+	body := func(context, scope, outOfScope string) string {
+		return "## Context\n" + context + "\n\n## Scope\n" + scope + "\n\n## Out of scope\n" + outOfScope + "\n\n## Estimate\n50 lines.\n"
+	}
+	tests := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "schema and screen", body: body("why", "- Add a migration\n- Build a settings screen", "- nothing"), want: true},
+		{name: "api and component, mixed case", body: body("why", "- New API endpoint\n- A Component for it", "- nothing"), want: true},
+		{name: "plural terms", body: body("why", "- Change schemas\n- Update pages", "- nothing"), want: true},
+		{name: "schema only", body: body("why", "- Add a migration\n- New endpoint", "- nothing"), want: false},
+		{name: "ui only", body: body("why", "- Build a screen\n- New page component", "- nothing"), want: false},
+		{name: "neither", body: body("why", "- Refactor the parser", "- nothing"), want: false},
+		{name: "ui term only in context", body: body("the page is slow", "- Add a migration", "- nothing"), want: false},
+		{name: "ui term only in out of scope", body: body("why", "- Add a migration", "- Any new screen"), want: false},
+		{name: "preview is not view", body: body("why", "- Add a schema preview", "- nothing"), want: false},
+		{name: "apis inside a word", body: body("why", "- Handle rapid pages", "- nothing"), want: false},
+		{name: "no scope section", body: "## Context\nschema and screen\n", want: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := checkSchemaUIMix("t", tc.body) != nil
+			if got != tc.want {
+				t.Fatalf("checkSchemaUIMix warned = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestWarningRulesRegistered(t *testing.T) {
 	severity := map[string]string{}
 	for _, rule := range Rules() {
 		severity[rule.ID] = rule.Severity
 	}
-	for _, id := range []string{"estimate-missing", "estimate-over-limit", "scope-too-long"} {
+	for _, id := range []string{"estimate-missing", "estimate-over-limit", "scope-too-long", "schema-ui-mix"} {
 		if severity[id] != "warning" {
 			t.Errorf("rule %q severity = %q, want warning", id, severity[id])
 		}

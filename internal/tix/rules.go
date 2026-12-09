@@ -44,6 +44,7 @@ func Rules() []Rule {
 		{ID: "estimate-missing", Field: "body", Description: "A ticket body should have an Estimate section.", Severity: "warning"},
 		{ID: "estimate-over-limit", Field: "body", Description: "The Estimate section should state 500 changed lines or fewer.", Severity: "warning"},
 		{ID: "scope-too-long", Field: "body", Description: "Scope and Acceptance criteria should each have 6 items or fewer.", Severity: "warning"},
+		{ID: "schema-ui-mix", Field: "body", Description: "Scope should not mix schema/API work (migration, schema, endpoint, API) with UI work (screen, page, view, component).", Severity: "warning"},
 	}
 }
 
@@ -93,10 +94,17 @@ const (
 
 var estimateLinesPattern = regexp.MustCompile(`(?i)(\d[\d,]*)\s*(?:changed\s+)?lines`)
 
+// Keyword patterns for schema-ui-mix. Word boundaries keep "preview" from
+// matching "view".
+var (
+	schemaTermPattern = regexp.MustCompile(`(?i)\b(?:migration|schema|endpoint|api)s?\b`)
+	uiTermPattern     = regexp.MustCompile(`(?i)\b(?:screen|page|view|component)s?\b`)
+)
+
 // warningChecks is the set of warning rules CheckDraftWarnings runs. Each
 // check cites a rule registered in Rules.
 func warningChecks() []DraftCheck {
-	return []DraftCheck{checkEstimateMissing, checkEstimateOverLimit, checkScopeTooLong}
+	return []DraftCheck{checkEstimateMissing, checkEstimateOverLimit, checkScopeTooLong, checkSchemaUIMix}
 }
 
 // markdownSection returns the lines under a "## heading" line, up to the next
@@ -156,6 +164,15 @@ func checkScopeTooLong(title, body string) *RuleError {
 		if items > maxSectionItems {
 			return warning("scope-too-long", "%s has %d items, over %d; split the ticket", heading, items, maxSectionItems)
 		}
+	}
+	return nil
+}
+
+func checkSchemaUIMix(title, body string) *RuleError {
+	lines, _ := markdownSection(body, "Scope")
+	scope := strings.Join(lines, "\n")
+	if schemaTermPattern.MatchString(scope) && uiTermPattern.MatchString(scope) {
+		return warning("schema-ui-mix", "Scope mixes schema/API work with UI work; split them into separate tickets")
 	}
 	return nil
 }
