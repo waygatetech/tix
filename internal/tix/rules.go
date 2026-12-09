@@ -1,6 +1,11 @@
 package tix
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 // TicketTemplate is the canonical shape of a ticket body.
 const TicketTemplate = `## Context
@@ -36,6 +41,9 @@ func Rules() []Rule {
 		{ID: "title-required", Field: "title", Description: "A ticket needs a non-empty title.", Severity: "error"},
 		{ID: "body-required", Field: "body", Description: "A ticket needs a non-empty body.", Severity: "error"},
 		{ID: "priority-range", Field: "priority", Description: "Priority is an integer from 0 (most urgent) to 5.", Severity: "error"},
+		{ID: "estimate-missing", Field: "body", Description: "A ticket body should have an Estimate section.", Severity: "warning"},
+		{ID: "estimate-over-limit", Field: "body", Description: "The Estimate section should state 500 changed lines or fewer.", Severity: "warning"},
+		{ID: "scope-too-long", Field: "body", Description: "Scope and Acceptance criteria should each have 6 items or fewer.", Severity: "warning"},
 	}
 }
 
@@ -76,10 +84,85 @@ func CheckDraft(title, body string) error {
 // draft passes, or a warning-severity RuleError that does not block the add.
 type DraftCheck func(title, body string) *RuleError
 
-// warningChecks is the set of warning rules CheckDraftWarnings runs. It is empty
-// until a ticket adds a real warning rule to Rules and lists its check here.
+// maxEstimateLines and maxSectionItems are the sizes past which a draft earns
+// a warning.
+const (
+	maxEstimateLines = 500
+	maxSectionItems  = 6
+)
+
+var estimateLinesPattern = regexp.MustCompile(`(?i)(\d[\d,]*)\s*(?:changed\s+)?lines`)
+
+// warningChecks is the set of warning rules CheckDraftWarnings runs. Each
+// check cites a rule registered in Rules.
 func warningChecks() []DraftCheck {
+	return []DraftCheck{checkEstimateMissing, checkEstimateOverLimit, checkScopeTooLong}
+}
+
+// markdownSection returns the lines under a "## heading" line, up to the next
+// "## " heading, and whether the heading exists. Headings match ignoring case.
+func markdownSection(body, heading string) ([]string, bool) {
+	var lines []string
+	found := false
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") {
+			if found {
+				break
+			}
+			found = strings.EqualFold(strings.TrimSpace(strings.TrimPrefix(trimmed, "## ")), heading)
+			continue
+		}
+		if found {
+			lines = append(lines, line)
+		}
+	}
+	return lines, found
+}
+
+func checkEstimateMissing(title, body string) *RuleError {
+	if _, ok := markdownSection(body, "Estimate"); ok {
+		return nil
+	}
+	return warning("estimate-missing", "ticket has no Estimate section")
+}
+
+func checkEstimateOverLimit(title, body string) *RuleError {
+	lines, ok := markdownSection(body, "Estimate")
+	if !ok {
+		return nil
+	}
+	match := estimateLinesPattern.FindStringSubmatch(strings.Join(lines, "\n"))
+	if match == nil {
+		return nil
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(match[1], ",", ""))
+	if err != nil || n <= maxEstimateLines {
+		return nil
+	}
+	return warning("estimate-over-limit", "estimate of %d lines is over %d; split the ticket", n, maxEstimateLines)
+}
+
+func checkScopeTooLong(title, body string) *RuleError {
+	for _, heading := range []string{"Scope", "Acceptance criteria"} {
+		lines, _ := markdownSection(body, heading)
+		items := 0
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "*") {
+				items++
+			}
+		}
+		if items > maxSectionItems {
+			return warning("scope-too-long", "%s has %d items, over %d; split the ticket", heading, items, maxSectionItems)
+		}
+	}
 	return nil
+}
+
+// warning is violation for a rule that must be warning severity.
+func warning(id, format string, args ...any) *RuleError {
+	return violation(id, format, args...).(*RuleError)
 }
 
 // runDraftChecks runs checks in order and collects every warning.
