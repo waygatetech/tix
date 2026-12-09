@@ -31,6 +31,10 @@ type Ticket struct {
 	// SplitFromID is the ticket this one was split off from, in the same
 	// project, or nil when it was not filed as part of a split.
 	SplitFromID *string `json:"split_from_id,omitempty"`
+	// EstimatedLines is the author's estimate of lines changed, tests included,
+	// and ActualLines what tix done measured. Each is nil when unknown.
+	EstimatedLines *int `json:"estimated_lines,omitempty"`
+	ActualLines    *int `json:"actual_lines,omitempty"`
 	// DependsOnIDs are tickets that must be done before this ticket is ready.
 	DependsOnIDs []string `json:"depends_on,omitempty"`
 	// BlockedByIDs is the unfinished subset of DependsOnIDs.
@@ -53,7 +57,7 @@ type Ticket struct {
 // ticketColumns is the select list every ticket read shares, paired with
 // scanTicket below: a column added to one and not the other is a scan error at
 // runtime, so they are kept next to each other.
-const ticketColumns = `id, title, body, status, priority, order_rank, project, parent_id, split_from, created_at, updated_at`
+const ticketColumns = `id, title, body, status, priority, order_rank, project, parent_id, split_from, estimated_lines, actual_lines, created_at, updated_at`
 
 // scanTicket reads one row of ticketColumns. It takes the Scan method rather
 // than a row type so both *sql.Row and *sql.Rows can be handed to it.
@@ -61,10 +65,20 @@ func scanTicket(scan func(...any) error) (Ticket, error) {
 	var ticket Ticket
 	var parentID, splitFrom sql.NullString
 	var updatedAt sql.NullTime
+	var estimated, actual sql.NullInt64
 	err := scan(&ticket.ID, &ticket.Title, &ticket.Body, &ticket.Status,
-		&ticket.Priority, &ticket.Order, &ticket.Project, &parentID, &splitFrom, &ticket.CreatedAt, &updatedAt)
+		&ticket.Priority, &ticket.Order, &ticket.Project, &parentID, &splitFrom,
+		&estimated, &actual, &ticket.CreatedAt, &updatedAt)
 	if err != nil {
 		return ticket, err
+	}
+	if estimated.Valid {
+		n := int(estimated.Int64)
+		ticket.EstimatedLines = &n
+	}
+	if actual.Valid {
+		n := int(actual.Int64)
+		ticket.ActualLines = &n
 	}
 	if parentID.Valid {
 		ticket.ParentID = &parentID.String
@@ -118,8 +132,17 @@ func NewTicket(title, body string, priority int, project string, parentID *strin
 // NewTicketSplit is NewTicket for a ticket filed as a piece of splitFrom, which
 // must be a ticket in the same project. A nil splitFrom is a plain NewTicket.
 func NewTicketSplit(title, body string, priority int, project string, parentID, splitFrom *string, dependsOnIDs ...string) (Ticket, error) {
+	return NewTicketEstimated(title, body, priority, project, parentID, splitFrom, nil, dependsOnIDs...)
+}
+
+// NewTicketEstimated is NewTicketSplit for a ticket whose author estimated how
+// many lines it will change. A nil estimatedLines records no estimate.
+func NewTicketEstimated(title, body string, priority int, project string, parentID, splitFrom *string, estimatedLines *int, dependsOnIDs ...string) (Ticket, error) {
 	if priority < 0 || priority > 5 {
 		return Ticket{}, violation("priority-range", "priority must be between 0 and 5, got %d", priority)
+	}
+	if estimatedLines != nil && *estimatedLines < 0 {
+		return Ticket{}, fmt.Errorf("estimated lines must not be negative, got %d", *estimatedLines)
 	}
 	project, err := ResolveProject(project)
 	if err != nil {
@@ -153,6 +176,8 @@ func NewTicketSplit(title, body string, priority int, project string, parentID, 
 		ParentID:     parentID,
 		SplitFromID:  splitFrom,
 		DependsOnIDs: dependsOnIDs,
+
+		EstimatedLines: estimatedLines,
 	}, nil
 }
 
@@ -162,7 +187,13 @@ func Add(title, body string, priority int, project string, parentID *string, dep
 
 // AddSplit is Add for a ticket filed as a piece of splitFrom; see NewTicketSplit.
 func AddSplit(title, body string, priority int, project string, parentID, splitFrom *string, dependsOnIDs ...string) (string, error) {
-	ticket, err := NewTicketSplit(title, body, priority, project, parentID, splitFrom, dependsOnIDs...)
+	return AddEstimated(title, body, priority, project, parentID, splitFrom, nil, dependsOnIDs...)
+}
+
+// AddEstimated is AddSplit for a ticket whose author estimated its changed
+// lines; see NewTicketEstimated.
+func AddEstimated(title, body string, priority int, project string, parentID, splitFrom *string, estimatedLines *int, dependsOnIDs ...string) (string, error) {
+	ticket, err := NewTicketEstimated(title, body, priority, project, parentID, splitFrom, estimatedLines, dependsOnIDs...)
 	if err != nil {
 		return "", err
 	}
@@ -179,9 +210,9 @@ func AddSplit(title, body string, priority int, project string, parentID, splitF
 
 	id := uuid.NewString()
 	if _, err := tx.Exec(
-		`INSERT INTO tickets (id, title, body, status, priority, order_rank, project, parent_id, split_from, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-		id, title, body, status, priority, maxRank+1, project, nullableString(parentID), nullableString(splitFrom),
+		`INSERT INTO tickets (id, title, body, status, priority, order_rank, project, parent_id, split_from, estimated_lines, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		id, title, body, status, priority, maxRank+1, project, nullableString(parentID), nullableString(splitFrom), nullableInt(estimatedLines),
 	); err != nil {
 		return "", fmt.Errorf("inserting ticket: %w", err)
 	}
@@ -383,6 +414,13 @@ func nullableString(v *string) any {
 	return *v
 }
 
+func nullableInt(v *int) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
 func Bump(id string, priority int) (string, int, error) {
 	res, err := db.Exec(`UPDATE tickets SET priority = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, priority, id)
 	if err != nil {
@@ -446,19 +484,20 @@ func Reorder(ids []string) error {
 }
 
 func Done(id string) error {
-	return closeTicket(id, nil, nil)
+	return closeTicket(id, nil, nil, nil)
 }
 
 // closeTicket marks id done, recording attempt alongside when it came through
-// the done hook, and commit as the done event's data when known.
-func closeTicket(id string, attempt *doneAttempt, commit *doneCommit) error {
+// the done hook, and commit as the done event's data when known. actualLines,
+// when non-nil, is stored as the ticket's measured size.
+func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLines *int) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	res, err := tx.Exec(`UPDATE tickets SET status = 'done', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, id)
+	res, err := tx.Exec(`UPDATE tickets SET status = 'done', actual_lines = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, nullableInt(actualLines), id)
 	if err != nil {
 		return fmt.Errorf("update failed: %w", err)
 	}

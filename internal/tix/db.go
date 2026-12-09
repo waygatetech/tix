@@ -297,6 +297,11 @@ var migrations = []string{
 	// filed too big can be found later. It is not a foreign key: it is
 	// informational, and the add path checks it.
 	`ALTER TABLE tickets ADD COLUMN split_from TEXT;`,
+	// estimated_lines is what the author expected the ticket to change, and
+	// actual_lines what tix done measured. Both stay NULL when unknown, so
+	// calibration never mixes guesses in with measurements.
+	`ALTER TABLE tickets ADD COLUMN estimated_lines INTEGER;
+	ALTER TABLE tickets ADD COLUMN actual_lines INTEGER;`,
 }
 
 // uuidMigration replaces integer ticket ids with UUIDv4 strings, keeping each

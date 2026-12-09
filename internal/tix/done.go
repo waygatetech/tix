@@ -82,6 +82,9 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	if err != nil {
 		return err
 	}
+	// mainRepo is the checkout the ticket's work merges into; actual lines are
+	// measured against its HEAD, and only for a ticket worked in a worktree.
+	mainRepo := repo
 	if wt := linkedWorktree(ctx, repo, cwd); wt != "" {
 		repo = wt
 	} else {
@@ -93,7 +96,8 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	}
 	attempt := doneAttempt{Result: "pass"}
 	if hook == "" {
-		return closeTicket(id, &attempt, headCommit(ctx, repo))
+		commit := headCommit(ctx, repo)
+		return closeTicket(id, &attempt, commit, doneLines(ctx, mainRepo, repo, commit))
 	}
 	cmd := exec.CommandContext(ctx, hook, id)
 	cmd.Dir = repo
@@ -104,7 +108,8 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	}
 	attempt.Output = hookOutput(out)
 	if runErr == nil {
-		return closeTicket(id, &attempt, headCommit(ctx, repo))
+		commit := headCommit(ctx, repo)
+		return closeTicket(id, &attempt, commit, doneLines(ctx, mainRepo, repo, commit))
 	}
 	attempt.Result = "fail"
 	attempt.Stage = failedStage(hook, out)
