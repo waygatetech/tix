@@ -9,6 +9,15 @@ import (
 	"github.com/waygatetech/tix/internal/tix"
 )
 
+// formatLines renders an optional line count, "unknown" when it was never
+// estimated or measured.
+func formatLines(n *int) string {
+	if n == nil {
+		return "unknown"
+	}
+	return fmt.Sprint(*n)
+}
+
 // formatTimestamp renders a stored time the way the database holds it: UTC, to
 // the second. A ticket's timestamps are compared across machines often enough
 // that a local-time rendering would be the wrong default.
@@ -81,6 +90,9 @@ var showCmd = &cobra.Command{
 				return err
 			}
 			fmt.Printf("split from: %s %s\n", tix.FormatID(prefix, origin.ID, shorts), origin.Title)
+		}
+		if ticket.EstimatedLines != nil || ticket.ActualLines != nil {
+			fmt.Printf("lines: estimated %s, actual %s\n", formatLines(ticket.EstimatedLines), formatLines(ticket.ActualLines))
 		}
 		if len(ticket.DependsOnIDs) > 0 {
 			fmt.Println("depends on:")

@@ -19,6 +19,7 @@ var createProject bool
 var parentRef string
 var splitFromRef string
 var dependsOnRefs []string
+var estimateLines int
 var addDryRun bool
 
 var addCmd = &cobra.Command{
@@ -83,8 +84,13 @@ var addCmd = &cobra.Command{
 			return err
 		}
 
+		var estimatedLines *int
+		if cmd.Flags().Changed("estimate") {
+			estimatedLines = &estimateLines
+		}
+
 		if addDryRun {
-			ticket, err := tix.NewTicketSplit(title, body, priority, project, parentID, splitFromID, dependsOnIDs...)
+			ticket, err := tix.NewTicketEstimated(title, body, priority, project, parentID, splitFromID, estimatedLines, dependsOnIDs...)
 			if err != nil {
 				return fmt.Errorf("add failed: %w", err)
 			}
@@ -94,7 +100,7 @@ var addCmd = &cobra.Command{
 			return nil
 		}
 
-		id, err := tix.AddSplit(title, body, priority, project, parentID, splitFromID, dependsOnIDs...)
+		id, err := tix.AddEstimated(title, body, priority, project, parentID, splitFromID, estimatedLines, dependsOnIDs...)
 		if err != nil {
 			return fmt.Errorf("add failed: %w", err)
 		}
@@ -133,6 +139,7 @@ func init() {
 	addCmd.Flags().IntVarP(&priority, "priority", "p", 2, "ticket priority")
 	addCmd.Flags().StringVar(&parentRef, "parent", "", "parent ticket to group this one under (epic)")
 	addCmd.Flags().StringVar(&splitFromRef, "split-from", "", "ticket this one was split off from (same project)")
+	addCmd.Flags().IntVar(&estimateLines, "estimate", 0, "estimated lines this ticket will change, tests included")
 	addCmd.Flags().StringSliceVar(&dependsOnRefs, "depends-on", nil, "ticket this one depends on; repeat or comma-separate for more")
 	addCmd.Flags().BoolVar(&addDryRun, "dry-run", false, "run every check and write nothing; exit non-zero if the add would fail")
 	addCmd.Flags().BoolVar(&jsonOutput, "json", false, "output the created ticket as JSON (with --dry-run, the ticket that would be created)")
