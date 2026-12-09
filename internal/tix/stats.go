@@ -1,6 +1,7 @@
 package tix
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -65,6 +66,14 @@ type StatsGroup struct {
 	Filed     int     `json:"filed"`
 	Splits    int     `json:"splits"`
 	SplitRate float64 `json:"split_rate"`
+	// The estimate fields are set on the report total only. They cover done
+	// tickets created in the window: the median of actual over estimated lines,
+	// the share of eligible tickets more than 2x over, and how many done tickets
+	// were eligible or skipped for a missing value or a zero estimate.
+	EstimateRatioMedian float64 `json:"estimate_ratio_median"`
+	Over2xShare         float64 `json:"over_2x_share"`
+	EstimateEligible    int     `json:"estimate_eligible"`
+	EstimateSkipped     int     `json:"estimate_skipped"`
 
 	tickets map[string]bool
 	cycles  []float64
@@ -204,6 +213,9 @@ func BuildStats(q StatsQuery) (Stats, error) {
 		return Stats{}, err
 	}
 	stats.Total.SplitRate = ratio(stats.Total.Splits, stats.Total.Filed)
+	if err := loadEstimateAccuracy(q.Project, q.Since, &stats.Total); err != nil {
+		return Stats{}, err
+	}
 	keys := make([]string, 0, len(groups))
 	for k := range groups {
 		keys = append(keys, k)
@@ -387,6 +399,49 @@ func loadSplitCounts(project string, since time.Time) (filed, splits int, err er
 		return 0, 0, fmt.Errorf("counting split tickets: %w", err)
 	}
 	return filed, splits, nil
+}
+
+// loadEstimateAccuracy fills the estimate fields of g from done tickets created
+// since the cutoff. Tickets missing either line count, or with a zero estimate,
+// are skipped because their ratio is undefined.
+func loadEstimateAccuracy(project string, since time.Time, g *StatsGroup) error {
+	rows, err := db.Query(`SELECT estimated_lines, actual_lines FROM tickets
+		WHERE status = 'done' AND (? = '' OR project = ?) AND created_at >= ?`,
+		project, project, since.UTC().Format("2006-01-02 15:04:05"))
+	if err != nil {
+		return fmt.Errorf("loading estimate accuracy: %w", err)
+	}
+	defer rows.Close()
+	var ratios []float64
+	over := 0
+	for rows.Next() {
+		var estimated, actual sql.NullInt64
+		if err := rows.Scan(&estimated, &actual); err != nil {
+			return fmt.Errorf("scanning estimate accuracy: %w", err)
+		}
+		if !estimated.Valid || !actual.Valid || estimated.Int64 == 0 {
+			g.EstimateSkipped++
+			continue
+		}
+		r := float64(actual.Int64) / float64(estimated.Int64)
+		if r > 2 {
+			over++
+		}
+		ratios = append(ratios, r)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading estimate accuracy: %w", err)
+	}
+	g.EstimateEligible = len(ratios)
+	g.Over2xShare = ratio(over, len(ratios))
+	sort.Float64s(ratios)
+	if n := len(ratios); n > 0 {
+		g.EstimateRatioMedian = ratios[n/2]
+		if n%2 == 0 {
+			g.EstimateRatioMedian = (ratios[n/2-1] + ratios[n/2]) / 2
+		}
+	}
+	return nil
 }
 
 // loadStatsConcepts maps tickets to the concepts their current plan declares.

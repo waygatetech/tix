@@ -2,6 +2,7 @@ package tix
 
 import (
 	"maps"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -251,6 +252,67 @@ func TestBuildStatsSplits(t *testing.T) {
 			if got.Filed != tt.wantFiled || got.Splits != tt.wantSplits || got.SplitRate != tt.wantRate {
 				t.Errorf("filed/splits/rate = %d/%d/%v, want %d/%d/%v",
 					got.Filed, got.Splits, got.SplitRate, tt.wantFiled, tt.wantSplits, tt.wantRate)
+			}
+		})
+	}
+}
+
+func TestBuildStatsEstimates(t *testing.T) {
+	type tk struct {
+		project   string
+		status    string
+		estimated any // nil for NULL
+		actual    any
+		old       bool // created before the window
+	}
+	tests := []struct {
+		name         string
+		project      string
+		tickets      []tk
+		wantMedian   float64
+		wantOver     float64
+		wantEligible int
+		wantSkipped  int
+	}{
+		{"odd count", "acme", []tk{{"acme", "done", 100, 100, false}, {"acme", "done", 100, 200, false}, {"acme", "done", 100, 300, false}}, 2, 1.0 / 3, 3, 0},
+		{"even count averages middle", "acme", []tk{{"acme", "done", 100, 100, false}, {"acme", "done", 100, 150, false}}, 1.25, 0, 2, 0},
+		{"missing values and zero estimate are skipped", "acme", []tk{{"acme", "done", nil, 50, false}, {"acme", "done", 100, nil, false}, {"acme", "done", 0, 50, false}, {"acme", "done", 100, 100, false}}, 1, 0, 1, 3},
+		{"no eligible tickets is zero", "acme", []tk{{"acme", "done", nil, nil, false}}, 0, 0, 0, 1},
+		{"no tickets is zero", "acme", nil, 0, 0, 0, 0},
+		{"not done is ignored", "acme", []tk{{"acme", "open", 100, 500, false}}, 0, 0, 0, 0},
+		{"project filter", "acme", []tk{{"acme", "done", 100, 100, false}, {"zen", "done", 100, 500, false}}, 1, 0, 1, 0},
+		{"all projects", "", []tk{{"acme", "done", 100, 100, false}, {"zen", "done", 100, 500, false}}, 3, 0.5, 2, 0},
+		{"window excludes older tickets", "acme", []tk{{"acme", "done", 100, 100, false}, {"acme", "done", 100, 500, true}}, 1, 0, 1, 0},
+	}
+	old := time.Now().UTC().Add(-48 * time.Hour).Format("2006-01-02 15:04:05")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestDB(t)
+			newProjects(t, "acme", "zen")
+			for _, k := range tt.tickets {
+				id, err := Add("t", "", 1, k.project, nil)
+				if err != nil {
+					t.Fatalf("Add: %v", err)
+				}
+				created := time.Now().UTC().Format("2006-01-02 15:04:05")
+				if k.old {
+					created = old
+				}
+				if _, err := db.Exec(`UPDATE tickets SET status = ?, estimated_lines = ?, actual_lines = ?, created_at = ? WHERE id = ?`,
+					k.status, k.estimated, k.actual, created, id); err != nil {
+					t.Fatalf("set ticket: %v", err)
+				}
+			}
+			stats, err := BuildStats(StatsQuery{Project: tt.project, Since: time.Now().UTC().Add(-24 * time.Hour)})
+			if err != nil {
+				t.Fatalf("BuildStats: %v", err)
+			}
+			g := stats.Total
+			if math.Abs(g.EstimateRatioMedian-tt.wantMedian) > 1e-9 || math.Abs(g.Over2xShare-tt.wantOver) > 1e-9 ||
+				g.EstimateEligible != tt.wantEligible || g.EstimateSkipped != tt.wantSkipped {
+				t.Errorf("median/over/eligible/skipped = %v/%v/%d/%d, want %v/%v/%d/%d",
+					g.EstimateRatioMedian, g.Over2xShare, g.EstimateEligible, g.EstimateSkipped,
+					tt.wantMedian, tt.wantOver, tt.wantEligible, tt.wantSkipped)
 			}
 		})
 	}
