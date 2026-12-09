@@ -60,7 +60,7 @@ func TestCheckDraftAcceptsValidDraft(t *testing.T) {
 }
 
 func TestTicketTemplateHeadings(t *testing.T) {
-	for _, heading := range []string{"## Context", "## Scope", "## Out of scope", "## Acceptance criteria", "## Relevant rules"} {
+	for _, heading := range []string{"## Context", "## Scope", "## Out of scope", "## Acceptance criteria", "## Estimate", "## Relevant rules"} {
 		if !strings.Contains(TicketTemplate, heading) {
 			t.Errorf("template lacks %q", heading)
 		}
