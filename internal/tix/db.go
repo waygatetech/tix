@@ -293,6 +293,10 @@ var migrations = []string{
 	// review; 0 leaves only the global TIX_MAX_ACTIVE cap.
 	`ALTER TABLE projects ADD COLUMN max_active INTEGER NOT NULL DEFAULT 0;`,
 	uuidMigration,
+	// split_from records the ticket this one was split off from, so tickets
+	// filed too big can be found later. It is not a foreign key: it is
+	// informational, and the add path checks it.
+	`ALTER TABLE tickets ADD COLUMN split_from TEXT;`,
 }
 
 // uuidMigration replaces integer ticket ids with UUIDv4 strings, keeping each
