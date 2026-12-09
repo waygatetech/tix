@@ -101,6 +101,7 @@ func printStats(w io.Writer, stats tix.Stats) error {
 			fmt.Fprintf(w, "%s: %s\n", breakdown.label, joinCounts(breakdown.counts))
 		}
 	}
+	fmt.Fprintf(w, "splits: %s of %d filed\n", countRate(stats.Total.Splits, stats.Total.SplitRate), stats.Total.Filed)
 	return nil
 }
 
