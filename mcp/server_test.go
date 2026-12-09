@@ -161,10 +161,10 @@ func TestNewServerCarriesInstructions(t *testing.T) {
 	}
 }
 
-// TestAddBatchDescriptionCarriesSizing covers clients that never surface the
-// server instructions: the sizing guidance has to reach them through the tool
-// they file breakdowns with.
-func TestAddBatchDescriptionCarriesSizing(t *testing.T) {
+// TestAddToolDescriptionsCarrySizing covers clients that never surface the
+// server instructions: the sizing guidance has to reach them through the tools
+// they file tickets with, whether one at a time or in a batch.
+func TestAddToolDescriptionsCarrySizing(t *testing.T) {
 	setupTestDB(t)
 
 	ctx := context.Background()
@@ -172,16 +172,22 @@ func TestAddBatchDescriptionCarriesSizing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
+	descriptions := make(map[string]string, len(tools.Tools))
 	for _, tool := range tools.Tools {
-		if tool.Name != "tix_add_batch" {
-			continue
-		}
-		if !strings.Contains(tool.Description, sizeRule) {
-			t.Fatalf("tix_add_batch description = %q, want it to carry the sizing rule", tool.Description)
-		}
-		return
+		descriptions[tool.Name] = tool.Description
 	}
-	t.Fatal("tools/list has no tix_add_batch")
+
+	for _, name := range []string{"tix_add", "tix_add_batch"} {
+		t.Run(name, func(t *testing.T) {
+			got, ok := descriptions[name]
+			if !ok {
+				t.Fatalf("tools/list has no %s", name)
+			}
+			if !strings.Contains(got, sizeRule) {
+				t.Fatalf("%s description = %q, want it to carry the sizing rule", name, got)
+			}
+		})
+	}
 }
 
 // connect wires a client to a server over the in-memory transport and hands
