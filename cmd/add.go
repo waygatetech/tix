@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -38,6 +39,7 @@ var addCmd = &cobra.Command{
 		if err := tix.CheckDraft(title, body); err != nil {
 			return err
 		}
+		printWarnings(cmd.ErrOrStderr(), tix.CheckDraftWarnings(title, body))
 
 		if addDryRun && createProject {
 			return errors.New("--dry-run cannot be combined with --create")
@@ -105,6 +107,13 @@ var addCmd = &cobra.Command{
 		fmt.Printf("%s [P%d] %s\n", tix.FormatID(prefix, id, shorts), priority, title)
 		return nil
 	},
+}
+
+// printWarnings reports draft warnings without failing the add.
+func printWarnings(w io.Writer, warnings []*tix.RuleError) {
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "warning: %s\n", warning.Error())
+	}
 }
 
 func init() {

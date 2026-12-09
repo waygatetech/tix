@@ -26,6 +26,14 @@ import (
 // so what a client reads in serverInfo is the build it is talking to instead of
 // a literal that stops matching the release tags the first time one is cut.
 func NewServer(version string) *mcp.Server {
+	return newServer(version, tix.CheckDraftWarnings)
+}
+
+// draftWarner returns the warnings a draft earns. It is a parameter so tests
+// can register a warning rule without package-level state.
+type draftWarner func(title, body string) []*tix.RuleError
+
+func newServer(version string, warn draftWarner) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: "tix", Version: version},
 		&mcp.ServerOptions{Instructions: instructions()},
@@ -38,7 +46,9 @@ func NewServer(version string) *mcp.Server {
 			"must already exist; call tix_projects to see the names, or pass " +
 			"create=true to make a new one. " + sizeRule,
 		InputSchema: inputSchema[addArgs](),
-	}, addTool)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args addArgs) (*mcp.CallToolResult, any, error) {
+		return addTicket(ctx, req, args, warn)
+	})
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "tix_add_batch",
@@ -52,7 +62,9 @@ func NewServer(version string) *mcp.Server {
 			"The project must already exist; call tix_projects to see the " +
 			"names, or pass create=true to make a new one. " + sizeRule,
 		InputSchema: inputSchema[addBatchArgs](),
-	}, addBatchTool)
+	}, func(ctx context.Context, req *mcp.CallToolRequest, args addBatchArgs) (*mcp.CallToolResult, any, error) {
+		return addTicketBatch(ctx, req, args, warn)
+	})
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "tix_list",
@@ -282,10 +294,24 @@ type addArgs struct {
 	DependsOnIDs []ticketRef `json:"depends_on_ids,omitempty" jsonschema:"ticket ids this ticket depends on; unresolved dependencies make the new ticket blocked"`
 }
 
-func addTool(_ context.Context, _ *mcp.CallToolRequest, args addArgs) (*mcp.CallToolResult, any, error) {
+func addTool(ctx context.Context, req *mcp.CallToolRequest, args addArgs) (*mcp.CallToolResult, any, error) {
+	return addTicket(ctx, req, args, tix.CheckDraftWarnings)
+}
+
+// warningLines renders warnings as reply lines, each prefixed with prefix.
+func warningLines(prefix string, warnings []*tix.RuleError) []string {
+	lines := make([]string, 0, len(warnings))
+	for _, w := range warnings {
+		lines = append(lines, fmt.Sprintf("%swarning: %s", prefix, w.Error()))
+	}
+	return lines
+}
+
+func addTicket(_ context.Context, _ *mcp.CallToolRequest, args addArgs, warn draftWarner) (*mcp.CallToolResult, any, error) {
 	if err := tix.CheckDraft(args.Title, args.Body); err != nil {
 		return nil, nil, err
 	}
+	warnings := warn(args.Title, args.Body)
 	if args.Project == "" {
 		return nil, nil, fmt.Errorf("project is required")
 	}
@@ -309,7 +335,8 @@ func addTool(_ context.Context, _ *mcp.CallToolRequest, args addArgs) (*mcp.Call
 	// The project is named even though the caller passed one: it was resolved,
 	// so this is what tells a caller who guessed at the spelling where the
 	// ticket actually landed.
-	return textResult(fmt.Sprintf("%s (%s)", ticketLine(id, priority, args.Title), project)), nil, nil
+	reply := append([]string{fmt.Sprintf("%s (%s)", ticketLine(id, priority, args.Title), project)}, warningLines("", warnings)...)
+	return textResult(strings.Join(reply, "\n")), nil, nil
 }
 
 // normalizePriority defaults a missing priority and clamps an out-of-range one
@@ -349,7 +376,11 @@ type addBatchArgs struct {
 	Create  bool          `json:"create,omitempty" jsonschema:"create the project if it does not exist yet"`
 }
 
-func addBatchTool(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs) (*mcp.CallToolResult, any, error) {
+func addBatchTool(ctx context.Context, req *mcp.CallToolRequest, args addBatchArgs) (*mcp.CallToolResult, any, error) {
+	return addTicketBatch(ctx, req, args, tix.CheckDraftWarnings)
+}
+
+func addTicketBatch(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs, warn draftWarner) (*mcp.CallToolResult, any, error) {
 	if len(args.Tickets) == 0 {
 		return nil, nil, fmt.Errorf("tickets is required and must not be empty")
 	}
@@ -358,10 +389,12 @@ func addBatchTool(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs) 
 	}
 	// Validate the whole batch before writing any of it: a batch that is going
 	// to be rejected should be rejected whole, not half-inserted.
+	var warnings []string
 	for i, ticket := range args.Tickets {
 		if err := tix.CheckDraft(ticket.Title, ticket.Body); err != nil {
 			return nil, nil, fmt.Errorf("tickets[%d]: %w", i, err)
 		}
+		warnings = append(warnings, warningLines(fmt.Sprintf("tickets[%d]: ", i), warn(ticket.Title, ticket.Body))...)
 		if ticket.ParentIndex != nil && (*ticket.ParentIndex < 0 || *ticket.ParentIndex >= i) {
 			return nil, nil, fmt.Errorf("tickets[%d]: parent_index must identify an earlier ticket in the batch", i)
 		}
@@ -409,7 +442,8 @@ func addBatchTool(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs) 
 		ids = append(ids, id)
 		lines = append(lines, ticketLine(id, priority, ticket.Title))
 	}
-	return textResult(fmt.Sprintf("created %d in %s\n%s", len(lines), project, strings.Join(lines, "\n"))), nil, nil
+	reply := append([]string{fmt.Sprintf("created %d in %s", len(lines), project)}, lines...)
+	return textResult(strings.Join(append(reply, warnings...), "\n")), nil, nil
 }
 
 type listArgs struct {
