@@ -610,7 +610,7 @@ func TestToolsRenderPlainText(t *testing.T) {
 
 	ctx := context.Background()
 	res, _, err := addTool(ctx, nil, addArgs{
-		Title: "fix login", Body: "it 500s", Priority: ptr(1), Project: "acme", Create: true,
+		Title: "fix login", Body: "it 500s\n\n## Estimate\n20 lines.", Priority: ptr(1), Project: "acme", Create: true,
 	})
 	if err != nil {
 		t.Fatalf("addTool: %v", err)
@@ -623,7 +623,7 @@ func TestToolsRenderPlainText(t *testing.T) {
 
 	res, _, err = addBatchTool(ctx, nil, addBatchArgs{
 		Project: "acme",
-		Tickets: []batchTicket{{Title: "add tests", Body: "none yet"}},
+		Tickets: []batchTicket{{Title: "add tests", Body: "none yet\n\n## Estimate\n20 lines."}},
 	})
 	if err != nil {
 		t.Fatalf("addBatchTool: %v", err)
@@ -644,7 +644,7 @@ func TestToolsRenderPlainText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Show(1): %v", err)
 	}
-	want := fmt.Sprintf("1 [P1] fix login (open, acme, updated %s)\nit 500s",
+	want := fmt.Sprintf("1 [P1] fix login (open, acme, updated %s)\nit 500s\n\n## Estimate\n20 lines.",
 		stored.UpdatedAt.UTC().Format(time.RFC3339))
 	if got := numbered(t, resultText(t, res)); got != want {
 		t.Errorf("show reply = %q, want %q", got, want)

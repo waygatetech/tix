@@ -6,6 +6,16 @@ import (
 	"testing"
 )
 
+// warningErr returns a func yielding the first warning body earns, or nil.
+func warningErr(body string) func() error {
+	return func() error {
+		if warnings := CheckDraftWarnings("t", body); len(warnings) > 0 {
+			return warnings[0]
+		}
+		return nil
+	}
+}
+
 // Every validator check must cite exactly one registered rule, and every
 // registered rule must be raised by some check.
 func TestRulesCoverValidatorChecks(t *testing.T) {
@@ -29,6 +39,9 @@ func TestRulesCoverValidatorChecks(t *testing.T) {
 		{name: "empty body", err: func() error { return CheckDraft("t", "") }, want: "body-required"},
 		{name: "priority too high", err: func() error { _, err := NewTicket("t", "b", 6, "p", nil); return err }, want: "priority-range"},
 		{name: "priority negative", err: func() error { _, err := NewTicket("t", "b", -1, "p", nil); return err }, want: "priority-range"},
+		{name: "missing estimate", err: warningErr("b"), want: "estimate-missing"},
+		{name: "oversized estimate", err: warningErr("## Estimate\n700 lines.\n"), want: "estimate-over-limit"},
+		{name: "overlong scope", err: warningErr("## Estimate\n10 lines.\n## Scope\n" + strings.Repeat("- x\n", 7)), want: "scope-too-long"},
 	}
 	raised := map[string]bool{}
 	for _, tt := range tests {
@@ -107,8 +120,63 @@ func TestRunDraftChecksCollectsWarnings(t *testing.T) {
 	}
 }
 
-func TestCheckDraftWarningsHasNoRulesYet(t *testing.T) {
-	if got := CheckDraftWarnings("t", "b"); len(got) != 0 {
-		t.Fatalf("CheckDraftWarnings = %v, want none", got)
+// bodyWith builds a ticket body with the given Estimate text and item counts
+// for the Scope and Acceptance criteria sections. A nil estimate omits the
+// Estimate section.
+func bodyWith(estimate *string, scopeItems, acceptanceItems int) string {
+	items := func(n int, prefix string) string {
+		return strings.Repeat(prefix+"item\n", n)
+	}
+	body := "## Context\nwhy\n\n## Scope\n" + items(scopeItems, "- ") + "\n## Out of scope\n- nothing\n\n## Acceptance criteria\n" + items(acceptanceItems, "- [ ] ")
+	if estimate != nil {
+		body += "\n## Estimate\n" + *estimate + "\n"
+	}
+	return body + "\n## Relevant rules\nNone.\n"
+}
+
+func TestCheckDraftWarnings(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "compliant body", body: bodyWith(str("~150 lines including tests."), 3, 3), want: nil},
+		{name: "missing estimate", body: bodyWith(nil, 3, 3), want: []string{"estimate-missing"}},
+		{name: "700 line estimate", body: bodyWith(str("~700 lines including tests."), 3, 3), want: []string{"estimate-over-limit"}},
+		{name: "estimate with comma", body: bodyWith(str("1,200 changed lines."), 3, 3), want: []string{"estimate-over-limit"}},
+		{name: "estimate at limit", body: bodyWith(str("500 lines."), 3, 3), want: nil},
+		{name: "unparseable estimate", body: bodyWith(str("a fair amount"), 3, 3), want: nil},
+		{name: "scope at limit", body: bodyWith(str("100 lines."), 6, 6), want: nil},
+		{name: "scope too long", body: bodyWith(str("100 lines."), 7, 3), want: []string{"scope-too-long"}},
+		{name: "acceptance too long", body: bodyWith(str("100 lines."), 3, 7), want: []string{"scope-too-long"}},
+		{name: "all three at once", body: bodyWith(nil, 7, 3) + "\n## Estimate\n900 lines.\n", want: []string{"estimate-over-limit", "scope-too-long"}},
+		{name: "heading case ignored", body: "## estimate\n50 lines.\n", want: nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, w := range CheckDraftWarnings("t", tc.body) {
+				if w.Rule.Severity != "warning" {
+					t.Errorf("rule %q has severity %q", w.Rule.ID, w.Rule.Severity)
+				}
+				got = append(got, w.Rule.ID)
+			}
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("warnings = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWarningRulesRegistered(t *testing.T) {
+	severity := map[string]string{}
+	for _, rule := range Rules() {
+		severity[rule.ID] = rule.Severity
+	}
+	for _, id := range []string{"estimate-missing", "estimate-over-limit", "scope-too-long"} {
+		if severity[id] != "warning" {
+			t.Errorf("rule %q severity = %q, want warning", id, severity[id])
+		}
 	}
 }
