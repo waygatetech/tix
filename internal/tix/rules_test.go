@@ -66,3 +66,49 @@ func TestTicketTemplateHeadings(t *testing.T) {
 		}
 	}
 }
+
+func TestRunDraftChecksCollectsWarnings(t *testing.T) {
+	warnRule := Rule{ID: "test-warning", Field: "body", Description: "d", Severity: "warning"}
+	warnLong := func(title, body string) *RuleError {
+		if len(body) > 3 {
+			return &RuleError{Rule: warnRule, Msg: "body is long"}
+		}
+		return nil
+	}
+	warnTitle := func(title, body string) *RuleError {
+		if title == "x" {
+			return &RuleError{Rule: warnRule, Msg: "title is x"}
+		}
+		return nil
+	}
+
+	tests := []struct {
+		name   string
+		checks []DraftCheck
+		title  string
+		body   string
+		want   []string
+	}{
+		{name: "no checks", title: "t", body: "b", want: nil},
+		{name: "passing draft", checks: []DraftCheck{warnLong, warnTitle}, title: "t", body: "b", want: nil},
+		{name: "one warning", checks: []DraftCheck{warnLong, warnTitle}, title: "t", body: "long body", want: []string{"body is long [test-warning]"}},
+		{name: "two warnings in order", checks: []DraftCheck{warnLong, warnTitle}, title: "x", body: "long body", want: []string{"body is long [test-warning]", "title is x [test-warning]"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, w := range runDraftChecks(tc.checks, tc.title, tc.body) {
+				got = append(got, w.Error())
+			}
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Fatalf("warnings = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckDraftWarningsHasNoRulesYet(t *testing.T) {
+	if got := CheckDraftWarnings("t", "b"); len(got) != 0 {
+		t.Fatalf("CheckDraftWarnings = %v, want none", got)
+	}
+}

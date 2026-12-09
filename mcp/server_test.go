@@ -1015,3 +1015,87 @@ func TestEmptyRepliesSaySo(t *testing.T) {
 		t.Errorf("list reply with no tickets = %q, want %q", got, want)
 	}
 }
+
+func TestAddRepliesCarryWarnings(t *testing.T) {
+	warnRule := tix.Rule{ID: "test-warning", Field: "body", Description: "d", Severity: "warning"}
+	warn := func(title, body string) []*tix.RuleError {
+		if strings.Contains(body, "long") {
+			return []*tix.RuleError{{Rule: warnRule, Msg: "body is long"}}
+		}
+		return nil
+	}
+
+	tests := []struct {
+		name       string
+		call       func(t *testing.T) string
+		want       []string
+		wantAbsent string
+	}{
+		{
+			name: "add with warning",
+			call: func(t *testing.T) string {
+				res, _, err := addTicket(context.Background(), nil, addArgs{Title: "t", Body: "long body", Project: "acme", Create: true}, warn)
+				if err != nil {
+					t.Fatalf("addTicket: %v", err)
+				}
+				return resultText(t, res)
+			},
+			want: []string{"t (acme)", "warning: body is long [test-warning]"},
+		},
+		{
+			name: "add without warning",
+			call: func(t *testing.T) string {
+				res, _, err := addTicket(context.Background(), nil, addArgs{Title: "t", Body: "short", Project: "acme", Create: true}, warn)
+				if err != nil {
+					t.Fatalf("addTicket: %v", err)
+				}
+				return resultText(t, res)
+			},
+			want:       []string{"t (acme)"},
+			wantAbsent: "warning",
+		},
+		{
+			name: "batch names the ticket index",
+			call: func(t *testing.T) string {
+				res, _, err := addTicketBatch(context.Background(), nil, addBatchArgs{
+					Project: "acme", Create: true,
+					Tickets: []batchTicket{{Title: "a", Body: "short"}, {Title: "b", Body: "long body"}},
+				}, warn)
+				if err != nil {
+					t.Fatalf("addTicketBatch: %v", err)
+				}
+				return resultText(t, res)
+			},
+			want: []string{"created 2 in acme", "tickets[1]: warning: body is long [test-warning]"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setupTestDB(t)
+			text := tc.call(t)
+			for _, w := range tc.want {
+				if !strings.Contains(text, w) {
+					t.Errorf("reply %q lacks %q", text, w)
+				}
+			}
+			if tc.wantAbsent != "" && strings.Contains(text, tc.wantAbsent) {
+				t.Errorf("reply %q contains %q", text, tc.wantAbsent)
+			}
+			if tickets, err := tix.ListTickets(tix.ListOptions{Project: "acme", ShowAll: true}); err != nil || len(tickets) == 0 {
+				t.Errorf("ticket was not filed: %v, %v", tickets, err)
+			}
+		})
+	}
+}
+
+func TestWarningsDoNotBypassErrorRules(t *testing.T) {
+	setupTestDB(t)
+	warn := func(title, body string) []*tix.RuleError {
+		t.Error("warn called for a draft that fails an error rule")
+		return nil
+	}
+	_, _, err := addTicket(context.Background(), nil, addArgs{Title: "", Body: "b", Project: "acme", Create: true}, warn)
+	if err == nil || !strings.Contains(err.Error(), "title-required") {
+		t.Fatalf("err = %v, want title-required", err)
+	}
+}

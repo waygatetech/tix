@@ -71,3 +71,30 @@ func CheckDraft(title, body string) error {
 	}
 	return nil
 }
+
+// DraftCheck is one soft check on a ticket draft. It returns nil when the
+// draft passes, or a warning-severity RuleError that does not block the add.
+type DraftCheck func(title, body string) *RuleError
+
+// warningChecks is the set of warning rules CheckDraftWarnings runs. It is empty
+// until a ticket adds a real warning rule to Rules and lists its check here.
+func warningChecks() []DraftCheck {
+	return nil
+}
+
+// runDraftChecks runs checks in order and collects every warning.
+func runDraftChecks(checks []DraftCheck, title, body string) []*RuleError {
+	var warnings []*RuleError
+	for _, check := range checks {
+		if w := check(title, body); w != nil {
+			warnings = append(warnings, w)
+		}
+	}
+	return warnings
+}
+
+// CheckDraftWarnings returns the warnings a draft earns. Run CheckDraft first:
+// a warning describes a draft that is allowed to be filed.
+func CheckDraftWarnings(title, body string) []*RuleError {
+	return runDraftChecks(warningChecks(), title, body)
+}
