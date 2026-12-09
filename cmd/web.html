@@ -534,6 +534,25 @@
     });
   });
 
+  // Clicking a ticket ID copies it instead of expanding the row.
+  rows.forEach(function (row) {
+    var ref = row.querySelector("td.ref");
+    ref.title = "Click to copy";
+    ref.style.cursor = "copy";
+    ref.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var text = ref.dataset.ref || ref.textContent.trim();
+      ref.dataset.ref = text;
+      navigator.clipboard.writeText(text).then(function () {
+        ref.textContent = "copied";
+        setTimeout(function () { ref.textContent = text; }, 800);
+      }, function () {
+        ref.textContent = "copy failed";
+        setTimeout(function () { ref.textContent = text; }, 800);
+      });
+    });
+  });
+
   rows.forEach(function (row) {
     row.addEventListener("click", function () {
       var body = row.nextElementSibling;
