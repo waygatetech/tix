@@ -36,7 +36,7 @@ func NewServer(version string) *mcp.Server {
 		Description: "Create a new ticket in a project. Set parent_id to file it under an " +
 			"epic and depends_on_ids for tickets that must finish first. The project " +
 			"must already exist; call tix_projects to see the names, or pass " +
-			"create=true to make a new one.",
+			"create=true to make a new one. " + sizeRule,
 		InputSchema: inputSchema[addArgs](),
 	}, addTool)
 
