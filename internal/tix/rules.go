@@ -15,6 +15,9 @@ Why this work exists: the problem, who has it, and what it blocks.
 ## Acceptance criteria
 - [ ] One observable, testable statement of done per item.
 
+## Estimate
+Estimated changed lines including tests, the packages or files touched, and one line on why it is under about 500.
+
 ## Relevant rules
 Repo or team rules that apply, or "None."
 `
