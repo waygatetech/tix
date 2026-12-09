@@ -28,6 +28,9 @@ type Ticket struct {
 	// ParentID groups this ticket under an epic: the id of another ticket in
 	// the same project, or nil when this ticket has no parent.
 	ParentID *string `json:"parent_id,omitempty"`
+	// SplitFromID is the ticket this one was split off from, in the same
+	// project, or nil when it was not filed as part of a split.
+	SplitFromID *string `json:"split_from_id,omitempty"`
 	// DependsOnIDs are tickets that must be done before this ticket is ready.
 	DependsOnIDs []string `json:"depends_on,omitempty"`
 	// BlockedByIDs is the unfinished subset of DependsOnIDs.
@@ -50,21 +53,24 @@ type Ticket struct {
 // ticketColumns is the select list every ticket read shares, paired with
 // scanTicket below: a column added to one and not the other is a scan error at
 // runtime, so they are kept next to each other.
-const ticketColumns = `id, title, body, status, priority, order_rank, project, parent_id, created_at, updated_at`
+const ticketColumns = `id, title, body, status, priority, order_rank, project, parent_id, split_from, created_at, updated_at`
 
 // scanTicket reads one row of ticketColumns. It takes the Scan method rather
 // than a row type so both *sql.Row and *sql.Rows can be handed to it.
 func scanTicket(scan func(...any) error) (Ticket, error) {
 	var ticket Ticket
-	var parentID sql.NullString
+	var parentID, splitFrom sql.NullString
 	var updatedAt sql.NullTime
 	err := scan(&ticket.ID, &ticket.Title, &ticket.Body, &ticket.Status,
-		&ticket.Priority, &ticket.Order, &ticket.Project, &parentID, &ticket.CreatedAt, &updatedAt)
+		&ticket.Priority, &ticket.Order, &ticket.Project, &parentID, &splitFrom, &ticket.CreatedAt, &updatedAt)
 	if err != nil {
 		return ticket, err
 	}
 	if parentID.Valid {
 		ticket.ParentID = &parentID.String
+	}
+	if splitFrom.Valid {
+		ticket.SplitFromID = &splitFrom.String
 	}
 	// updated_at was added after created_at and remains nullable in SQLite.
 	// Treat a NULL left by a legacy or direct insert as an untouched ticket.
@@ -106,6 +112,12 @@ type ListOptions struct {
 // NewTicket runs every check Add runs and returns the ticket Add would insert,
 // without writing anything. It has no id or timestamps yet.
 func NewTicket(title, body string, priority int, project string, parentID *string, dependsOnIDs ...string) (Ticket, error) {
+	return NewTicketSplit(title, body, priority, project, parentID, nil, dependsOnIDs...)
+}
+
+// NewTicketSplit is NewTicket for a ticket filed as a piece of splitFrom, which
+// must be a ticket in the same project. A nil splitFrom is a plain NewTicket.
+func NewTicketSplit(title, body string, priority int, project string, parentID, splitFrom *string, dependsOnIDs ...string) (Ticket, error) {
 	if priority < 0 || priority > 5 {
 		return Ticket{}, violation("priority-range", "priority must be between 0 and 5, got %d", priority)
 	}
@@ -115,6 +127,11 @@ func NewTicket(title, body string, priority int, project string, parentID *strin
 	}
 	if parentID != nil {
 		if err := checkParent(*parentID, project); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if splitFrom != nil {
+		if err := checkSplitFrom(*splitFrom, project); err != nil {
 			return Ticket{}, err
 		}
 	}
@@ -134,12 +151,18 @@ func NewTicket(title, body string, priority int, project string, parentID *strin
 		Priority:     priority,
 		Project:      project,
 		ParentID:     parentID,
+		SplitFromID:  splitFrom,
 		DependsOnIDs: dependsOnIDs,
 	}, nil
 }
 
 func Add(title, body string, priority int, project string, parentID *string, dependsOnIDs ...string) (string, error) {
-	ticket, err := NewTicket(title, body, priority, project, parentID, dependsOnIDs...)
+	return AddSplit(title, body, priority, project, parentID, nil, dependsOnIDs...)
+}
+
+// AddSplit is Add for a ticket filed as a piece of splitFrom; see NewTicketSplit.
+func AddSplit(title, body string, priority int, project string, parentID, splitFrom *string, dependsOnIDs ...string) (string, error) {
+	ticket, err := NewTicketSplit(title, body, priority, project, parentID, splitFrom, dependsOnIDs...)
 	if err != nil {
 		return "", err
 	}
@@ -156,9 +179,9 @@ func Add(title, body string, priority int, project string, parentID *string, dep
 
 	id := uuid.NewString()
 	if _, err := tx.Exec(
-		`INSERT INTO tickets (id, title, body, status, priority, order_rank, project, parent_id, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-		id, title, body, status, priority, maxRank+1, project, nullableString(parentID),
+		`INSERT INTO tickets (id, title, body, status, priority, order_rank, project, parent_id, split_from, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		id, title, body, status, priority, maxRank+1, project, nullableString(parentID), nullableString(splitFrom),
 	); err != nil {
 		return "", fmt.Errorf("inserting ticket: %w", err)
 	}
@@ -192,6 +215,19 @@ func checkParent(id string, project string) error {
 	}
 	if grandparent.Valid {
 		return fmt.Errorf("ticket %s is already a child of %s, and epics are one level deep: to split a child, add the new tickets under the same epic %s, as its siblings", id, grandparent.String, grandparent.String)
+	}
+	return nil
+}
+
+// checkSplitFrom reports whether id can be recorded as the origin of a split
+// ticket in project: it must exist and belong to the same project.
+func checkSplitFrom(id string, project string) error {
+	var origin string
+	if err := db.QueryRow(`SELECT project FROM tickets WHERE id = ?`, id).Scan(&origin); err != nil {
+		return noSuchTicket(id)
+	}
+	if origin != project {
+		return fmt.Errorf("split-from ticket %s belongs to project %q, not %q", id, origin, project)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -514,6 +515,20 @@ var uuidV4 = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 // uuidMigration rewrites every reference to a ticket in one transaction, so a
 // database seeded at the current schema must come out with each link pointing
 // at the same ticket it did before, just by UUID.
+func TestSplitFromMigrationLeavesExistingTicketsUnset(t *testing.T) {
+	seedLegacyDB(t, len(migrations)-1, `
+		INSERT INTO projects (name) VALUES ('acme');
+		INSERT INTO tickets (id, title, status, project) VALUES ('t1', 'old', 'open', 'acme');`)
+
+	ticket, err := Show("t1")
+	if err != nil {
+		t.Fatalf("Show: %v", err)
+	}
+	if ticket.SplitFromID != nil {
+		t.Errorf("SplitFromID = %q, want nil for a ticket that predates the column", *ticket.SplitFromID)
+	}
+}
+
 func TestUUIDMigrationRewritesTicketReferences(t *testing.T) {
 	// Seeded at the last integer-id schema: the epic was closed by its only
 	// child, blocked depends on child, and ticket 4 was removed but left a
@@ -523,7 +538,11 @@ func TestUUIDMigrationRewritesTicketReferences(t *testing.T) {
 		child   int64 = 2
 		blocked int64 = 3
 	)
-	seedLegacyDB(t, len(migrations)-1, `
+	uuidIndex := slices.Index(migrations, uuidMigration)
+	if uuidIndex < 0 {
+		t.Fatal("uuidMigration is not in migrations")
+	}
+	seedLegacyDB(t, uuidIndex, `
 		INSERT INTO projects (name) VALUES ('acme');
 		INSERT INTO tickets (id, title, status, project, parent_id) VALUES
 			(1, 'epic', 'done', 'acme', NULL),

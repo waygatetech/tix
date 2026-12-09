@@ -232,8 +232,8 @@ func TestIDArgumentsTakeStringsOrIntegers(t *testing.T) {
 		t.Fatalf("ListTools: %v", err)
 	}
 	wantIDs := map[string][]string{
-		"tix_add":       {"parent_id", "depends_on_ids"},
-		"tix_add_batch": {"tickets.parent_id", "tickets.depends_on_ids"},
+		"tix_add":       {"parent_id", "depends_on_ids", "split_from_id"},
+		"tix_add_batch": {"tickets.parent_id", "tickets.depends_on_ids", "tickets.split_from_id"},
 		"tix_list":      {"parent_id"},
 		"tix_show":      {"id"},
 		"tix_edit":      {"id", "parent_id", "depends_on_ids"},
@@ -455,6 +455,52 @@ func TestAddBatchWiresDependenciesAndExistingEpics(t *testing.T) {
 	}
 	if api.Status != "blocked" || len(api.DependsOnIDs) != 1 || api.DependsOnIDs[0] != tickets[0].ID {
 		t.Fatalf("api = status %q depends_on %v, want blocked on %s", api.Status, api.DependsOnIDs, tickets[0].ID)
+	}
+}
+
+func TestAddToolsRecordTheSplitOrigin(t *testing.T) {
+	setupTestDB(t)
+
+	if _, _, err := tix.EnsureProject("acme"); err != nil {
+		t.Fatalf("EnsureProject: %v", err)
+	}
+	originID, err := tix.Add("big", "b", 2, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	origin := ticketRef(originID)
+	ctx := context.Background()
+
+	if _, _, err := addTool(ctx, nil, addArgs{Title: "single piece", Body: "b", Project: "acme", SplitFromID: &origin}); err != nil {
+		t.Fatalf("addTool: %v", err)
+	}
+	if _, _, err := addBatchTool(ctx, nil, addBatchArgs{
+		Project: "acme",
+		Tickets: []batchTicket{
+			{Title: "batch piece", Body: "b", SplitFromID: &origin},
+			{Title: "unrelated", Body: "b"},
+		},
+	}); err != nil {
+		t.Fatalf("addBatchTool: %v", err)
+	}
+
+	tickets, err := tix.ListTickets(tix.ListOptions{Project: "acme", ShowAll: true})
+	if err != nil {
+		t.Fatalf("ListTickets: %v", err)
+	}
+	got := map[string]bool{}
+	for _, ticket := range tickets {
+		shown, err := tix.Show(ticket.ID)
+		if err != nil {
+			t.Fatalf("Show: %v", err)
+		}
+		got[shown.Title] = shown.SplitFromID != nil && *shown.SplitFromID == originID
+	}
+	want := map[string]bool{"big": false, "single piece": true, "batch piece": true, "unrelated": false}
+	for title, split := range want {
+		if got[title] != split {
+			t.Errorf("%q split from origin = %v, want %v", title, got[title], split)
+		}
 	}
 }
 

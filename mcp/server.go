@@ -292,6 +292,7 @@ type addArgs struct {
 	Create       bool        `json:"create,omitempty" jsonschema:"create the project if it does not exist yet"`
 	ParentID     *ticketRef  `json:"parent_id,omitempty" jsonschema:"id of a ticket in the same project to group this one under (epic)"`
 	DependsOnIDs []ticketRef `json:"depends_on_ids,omitempty" jsonschema:"ticket ids this ticket depends on; unresolved dependencies make the new ticket blocked"`
+	SplitFromID  *ticketRef  `json:"split_from_id,omitempty" jsonschema:"id of a ticket in the same project this one was split off from"`
 }
 
 func addTool(ctx context.Context, req *mcp.CallToolRequest, args addArgs) (*mcp.CallToolResult, any, error) {
@@ -328,7 +329,11 @@ func addTicket(_ context.Context, _ *mcp.CallToolRequest, args addArgs, warn dra
 	if err != nil {
 		return nil, nil, fmt.Errorf("depends_on_ids: %w", err)
 	}
-	id, err := tix.Add(args.Title, args.Body, priority, project, parentID, dependsOn...)
+	splitFrom, err := resolveRefPtr(args.SplitFromID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("split_from_id: %w", err)
+	}
+	id, err := tix.AddSplit(args.Title, args.Body, priority, project, parentID, splitFrom, dependsOn...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("add failed: %w", err)
 	}
@@ -368,6 +373,7 @@ type batchTicket struct {
 	ParentID         *ticketRef  `json:"parent_id,omitempty" jsonschema:"id of an existing ticket to use as this ticket's parent (epic); conflicts with parent_index"`
 	DependsOnIndexes []int       `json:"depends_on_indexes,omitempty" jsonschema:"zero-based indexes of earlier tickets in this batch that must be done before this one"`
 	DependsOnIDs     []ticketRef `json:"depends_on_ids,omitempty" jsonschema:"ids of existing tickets that must be done before this one"`
+	SplitFromID      *ticketRef  `json:"split_from_id,omitempty" jsonschema:"id of an existing ticket in the same project this one was split off from"`
 }
 
 type addBatchArgs struct {
@@ -431,7 +437,11 @@ func addTicketBatch(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs
 		for _, dep := range ticket.DependsOnIndexes {
 			dependsOn = append(dependsOn, ids[dep])
 		}
-		id, err := tix.Add(ticket.Title, ticket.Body, priority, project, parentID, dependsOn...)
+		splitFrom, err := resolveRefPtr(ticket.SplitFromID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("tickets[%d].split_from_id: %w", i, err)
+		}
+		id, err := tix.AddSplit(ticket.Title, ticket.Body, priority, project, parentID, splitFrom, dependsOn...)
 		if err != nil {
 			// Name what did land so the caller can retry the rest instead of
 			// re-sending the whole batch and duplicating tickets. The ids go in

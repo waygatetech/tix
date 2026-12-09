@@ -75,6 +75,13 @@ var showCmd = &cobra.Command{
 			}
 			fmt.Printf("parent: %s %s\n", tix.FormatID(prefix, parent.ID, shorts), parent.Title)
 		}
+		if ticket.SplitFromID != nil {
+			origin, err := tix.Show(*ticket.SplitFromID)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("split from: %s %s\n", tix.FormatID(prefix, origin.ID, shorts), origin.Title)
+		}
 		if len(ticket.DependsOnIDs) > 0 {
 			fmt.Println("depends on:")
 			for _, depID := range ticket.DependsOnIDs {

@@ -1170,6 +1170,76 @@ func TestAddRejectsAParentFromAnotherProject(t *testing.T) {
 	}
 }
 
+func TestAddSplitRecordsTheOrigin(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "acme", "zen")
+
+	origin, err := Add("big", "body", 2, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add(origin): %v", err)
+	}
+	foreign, err := Add("elsewhere", "body", 2, "zen", nil)
+	if err != nil {
+		t.Fatalf("Add(foreign): %v", err)
+	}
+
+	t.Run("records the origin", func(t *testing.T) {
+		id, err := AddSplit("piece", "body", 2, "acme", nil, &origin)
+		if err != nil {
+			t.Fatalf("AddSplit: %v", err)
+		}
+		piece, err := Show(id)
+		if err != nil {
+			t.Fatalf("Show: %v", err)
+		}
+		if piece.SplitFromID == nil || *piece.SplitFromID != origin {
+			t.Fatalf("SplitFromID = %v, want %s", piece.SplitFromID, origin)
+		}
+	})
+
+	t.Run("plain add leaves it unset", func(t *testing.T) {
+		id, err := Add("plain", "body", 2, "acme", nil)
+		if err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+		plain, err := Show(id)
+		if err != nil {
+			t.Fatalf("Show: %v", err)
+		}
+		if plain.SplitFromID != nil {
+			t.Fatalf("SplitFromID = %q, want nil", *plain.SplitFromID)
+		}
+	})
+
+	var before int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tickets`).Scan(&before); err != nil {
+		t.Fatalf("count tickets: %v", err)
+	}
+	missing := "no-such-id"
+	rejects := []struct {
+		name      string
+		splitFrom *string
+		want      string
+	}{
+		{"another project", &foreign, "belongs to project"},
+		{"unknown id", &missing, "no such ticket"},
+	}
+	for _, tt := range rejects {
+		t.Run("rejects "+tt.name, func(t *testing.T) {
+			if _, err := AddSplit("piece", "body", 2, "acme", nil, tt.splitFrom); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("AddSplit error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+	var after int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM tickets`).Scan(&after); err != nil {
+		t.Fatalf("count tickets: %v", err)
+	}
+	if after != before {
+		t.Errorf("rejected adds wrote %d tickets", after-before)
+	}
+}
+
 func TestEditSetsAndClearsParent(t *testing.T) {
 	setupTestDB(t)
 	newProjects(t, "acme")
