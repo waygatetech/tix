@@ -210,23 +210,28 @@ func FormatID(prefix, id string, shorts map[string]string) string {
 
 // ShortIDMap maps every ticket id in the database to its displayed short form.
 func ShortIDMap() (map[string]string, error) {
-	rows, err := db.Query(`SELECT id FROM tickets`)
+	rows, err := db.Query(`SELECT id, legacy_id FROM tickets`)
 	if err != nil {
 		return nil, fmt.Errorf("listing ticket ids: %w", err)
 	}
 	defer rows.Close()
 	var ids []string
+	legacy := map[string]bool{}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var n sql.NullInt64
+		if err := rows.Scan(&id, &n); err != nil {
 			return nil, fmt.Errorf("listing ticket ids: %w", err)
 		}
 		ids = append(ids, id)
+		if n.Valid {
+			legacy[strconv.FormatInt(n.Int64, 10)] = true
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("listing ticket ids: %w", err)
 	}
-	return ShortIDs(ids), nil
+	return ShortIDs(ids, legacy), nil
 }
 
 // RefFor renders one ticket's displayed ID. Callers formatting many tickets
@@ -275,8 +280,10 @@ var uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{
 // ShortIDs maps each UUID to the shortest hex prefix, hyphens removed and at
 // least minShortID characters, that no other id in ids starts with. Once the
 // ids are sorted, an id's closest rivals are its neighbours, so it needs one
-// character past the longest prefix it shares with either of them.
-func ShortIDs(ids []string) map[string]string {
+// character past the longest prefix it shares with either of them. A short id
+// that ResolveRef would also read as a legacy number in legacy is lengthened
+// until it no longer is one.
+func ShortIDs(ids []string, legacy map[string]bool) map[string]string {
 	hexes := make([]string, len(ids))
 	full := make(map[string]string, len(ids))
 	for i, id := range ids {
@@ -294,9 +301,19 @@ func ShortIDs(ids []string) map[string]string {
 		if i+1 < len(hexes) {
 			n = max(n, commonPrefixLen(h, hexes[i+1])+1)
 		}
-		short[full[h]] = h[:min(n, len(h))]
+		n = min(n, len(h))
+		for n < len(h) && isLegacyNumber(h[:n]) && legacy[h[:n]] {
+			n++
+		}
+		short[full[h]] = h[:n]
 	}
 	return short
+}
+
+// isLegacyNumber reports whether a ref body can name a pre-UUID ticket number.
+// A leading zero rules it out: "0179" is a hex prefix, never ticket 179.
+func isLegacyNumber(s string) bool {
+	return isDigits(s) && s[0] != '0'
 }
 
 func commonPrefixLen(a, b string) int {
@@ -351,7 +368,7 @@ func ResolveRef(ref string) (string, error) {
 	body = strings.ToLower(strings.ReplaceAll(body, "-", ""))
 
 	byPrefix := isHex(body) && len(body) >= minShortID
-	byLegacy := isDigits(body)
+	byLegacy := isLegacyNumber(body)
 	if !byPrefix && !byLegacy {
 		return "", fmt.Errorf("invalid id: %s", ref)
 	}
@@ -377,33 +394,37 @@ func ResolveRef(ref string) (string, error) {
 		return "", fmt.Errorf("resolving %s: %w", ref, err)
 	}
 
+	prefixes, err := Prefixes()
+	if err != nil {
+		return "", fmt.Errorf("resolving %s: %w", ref, err)
+	}
+	if key != "" {
+		// A key scopes the ref to its project, so a ticket elsewhere that
+		// shares the prefix or legacy number cannot make it ambiguous.
+		var inProject []match
+		for _, m := range matches {
+			if prefixes[m.project] == key {
+				inProject = append(inProject, m)
+			}
+		}
+		if len(inProject) == 0 && len(matches) == 1 {
+			m := matches[0]
+			return "", fmt.Errorf("ticket %s belongs to project %q (%s-%s), not %q",
+				m.id, m.project, prefixes[m.project], m.id, key)
+		}
+		matches = inProject
+	}
+
 	switch len(matches) {
 	case 0:
 		return "", noSuchTicket(ref)
 	case 1:
+		return matches[0].id, nil
 	default:
-		prefixes, err := Prefixes()
-		if err != nil {
-			return "", fmt.Errorf("listing matches for %s: %w", ref, err)
-		}
 		lines := make([]string, len(matches))
 		for i, m := range matches {
 			lines[i] = fmt.Sprintf("  %s-%s %s", prefixes[m.project], m.id, m.title)
 		}
 		return "", fmt.Errorf("%s matches %d tickets:\n%s", ref, len(matches), strings.Join(lines, "\n"))
 	}
-
-	m := matches[0]
-	if key == "" {
-		return m.id, nil
-	}
-	actual, err := PrefixFor(m.project)
-	if err != nil {
-		return "", fmt.Errorf("checking project of %s: %w", ref, err)
-	}
-	if actual != key {
-		return "", fmt.Errorf("ticket %s belongs to project %q (%s-%s), not %q",
-			m.id, m.project, actual, m.id, key)
-	}
-	return m.id, nil
 }

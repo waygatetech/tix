@@ -171,9 +171,10 @@ func TestRefMatchesID(t *testing.T) {
 
 func TestShortIDs(t *testing.T) {
 	tests := []struct {
-		name string
-		ids  []string
-		want map[string]string
+		name   string
+		ids    []string
+		legacy map[string]bool
+		want   map[string]string
 	}{
 		{
 			name: "single id uses the minimum",
@@ -204,10 +205,22 @@ func TestShortIDs(t *testing.T) {
 				"a3f9b2c1-1000-4000-8000-000000000000": "a3f9b2c11",
 			},
 		},
+		{
+			name:   "all-digit short id that is a legacy number lengthens",
+			ids:    []string{"48210000-0000-4000-8000-000000000000"},
+			legacy: map[string]bool{"4821": true, "48210": true},
+			want:   map[string]string{"48210000-0000-4000-8000-000000000000": "482100"},
+		},
+		{
+			name:   "leading zero is never a legacy number",
+			ids:    []string{"01798891-0000-4000-8000-000000000000"},
+			legacy: map[string]bool{"179": true, "0179": true},
+			want:   map[string]string{"01798891-0000-4000-8000-000000000000": "0179"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ShortIDs(tt.ids); !reflect.DeepEqual(got, tt.want) {
+			if got := ShortIDs(tt.ids, tt.legacy); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("ShortIDs = %v, want %v", got, tt.want)
 			}
 		})
@@ -269,6 +282,7 @@ func TestResolveRef(t *testing.T) {
 		{ref: "abc", wantErr: true, errHas: []string{"invalid id"}},
 		{ref: "zzzz", wantErr: true, errHas: []string{"invalid id"}},
 		{ref: "-a3f90", wantErr: true, errHas: []string{"invalid id"}},
+		{ref: "0047", wantErr: true, errHas: []string{"no such ticket"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.ref, func(t *testing.T) {
@@ -288,5 +302,117 @@ func TestResolveRef(t *testing.T) {
 				t.Errorf("ResolveRef(%q) = (%q, %v), want %q", tt.ref, got, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestResolveRefScopesByKey covers the on-0179 bug: a key must confine matching
+// to its project, and a leading zero must never read as a legacy number.
+func TestResolveRefScopesByKey(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "onboard", "zero")
+	if _, err := Add("on ticket", "", 2, "onboard", nil); err != nil {
+		t.Fatalf("Add on ticket: %v", err)
+	}
+	for _, title := range []string{"zs legacy", "zs twin"} {
+		if _, err := Add(title, "", 2, "zero", nil); err != nil {
+			t.Fatalf("Add %s: %v", title, err)
+		}
+	}
+	const (
+		on     = "01798891-0000-4000-8000-000000000001"
+		zsOld  = "0710da8e-0000-4000-8000-000000000002"
+		zsTwin = "0179aaaa-0000-4000-8000-000000000003"
+	)
+	pins := []struct {
+		title, id string
+		legacyID  any
+	}{
+		{"on ticket", on, nil},
+		{"zs legacy", zsOld, 179},
+		{"zs twin", zsTwin, nil},
+	}
+	for _, p := range pins {
+		if _, err := db.Exec(`UPDATE tickets SET id = ?, legacy_id = ? WHERE title = ?`, p.id, p.legacyID, p.title); err != nil {
+			t.Fatalf("pin %s: %v", p.title, err)
+		}
+	}
+
+	tests := []struct {
+		ref     string
+		want    string
+		errHas  []string
+		wantErr bool
+	}{
+		{ref: "on-0179", want: on},
+		{ref: "on-01798", want: on},
+		{ref: "ze-0179", want: zsTwin},
+		{ref: "ze-179", want: zsOld},
+		{ref: "179", want: zsOld},
+		{ref: "on-179", wantErr: true, errHas: []string{"zero"}},
+		{ref: "on-0710", wantErr: true, errHas: []string{"zero"}},
+		{ref: "0179", wantErr: true, errHas: []string{on, zsTwin}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ref, func(t *testing.T) {
+			got, err := ResolveRef(tt.ref)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("ResolveRef(%q) = %q, want error", tt.ref, got)
+				}
+				for _, s := range tt.errHas {
+					if !strings.Contains(err.Error(), s) {
+						t.Errorf("error %q does not contain %q", err, s)
+					}
+				}
+				if strings.Contains(err.Error(), zsOld) && tt.ref == "0179" {
+					t.Errorf("0179 matched legacy 179: %v", err)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Errorf("ResolveRef(%q) = (%q, %v), want %q", tt.ref, got, err, tt.want)
+			}
+		})
+	}
+}
+
+// TestDisplayedIDsResolveBack checks that every id tix prints names its own
+// ticket, including an all-digit short id that collides with a legacy number.
+func TestDisplayedIDsResolveBack(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "acme", "zero")
+	pins := []struct {
+		title, project, id string
+		legacyID           any
+	}{
+		{"digits", "acme", "48210000-0000-4000-8000-000000000001", nil},
+		{"legacy", "zero", "c0de0000-0000-4000-8000-000000000002", 4821},
+		{"leading zero", "acme", "01798891-0000-4000-8000-000000000003", nil},
+		{"old 179", "zero", "0710da8e-0000-4000-8000-000000000004", 179},
+	}
+	for _, p := range pins {
+		if _, err := Add(p.title, "", 2, p.project, nil); err != nil {
+			t.Fatalf("Add %s: %v", p.title, err)
+		}
+		if _, err := db.Exec(`UPDATE tickets SET id = ?, legacy_id = ? WHERE title = ?`, p.id, p.legacyID, p.title); err != nil {
+			t.Fatalf("pin %s: %v", p.title, err)
+		}
+	}
+	shorts, err := ShortIDMap()
+	if err != nil {
+		t.Fatalf("ShortIDMap: %v", err)
+	}
+	for _, p := range pins {
+		prefix, err := PrefixFor(p.project)
+		if err != nil {
+			t.Fatalf("PrefixFor(%s): %v", p.project, err)
+		}
+		for _, ref := range []string{FormatID(prefix, p.id, shorts), shorts[p.id]} {
+			t.Run(ref, func(t *testing.T) {
+				if got, err := ResolveRef(ref); err != nil || got != p.id {
+					t.Errorf("ResolveRef(%q) = (%q, %v), want %q", ref, got, err, p.id)
+				}
+			})
+		}
 	}
 }
