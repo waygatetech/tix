@@ -1,11 +1,20 @@
 package tix
 
 import (
+	_ "embed"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 )
+
+//go:embed ticket-sizing.md
+var sizingRubric string
+
+// SizingRubric is the checklist for when a ticket is too big and must be
+// split. It is the single source of truth: the draft checks below and the
+// agent guidance both point at it, and tix rules prints it.
+func SizingRubric() string { return sizingRubric }
 
 // TicketTemplate is the canonical shape of a ticket body.
 const TicketTemplate = `## Context

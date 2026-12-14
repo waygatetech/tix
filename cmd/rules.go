@@ -15,7 +15,8 @@ var rulesCmd = &cobra.Command{
 			return printJSON(struct {
 				Template string     `json:"template"`
 				Rules    []tix.Rule `json:"rules"`
-			}{tix.TicketTemplate, tix.Rules()}, compactOutput, "")
+				Sizing   string     `json:"sizing"`
+			}{tix.TicketTemplate, tix.Rules(), tix.SizingRubric()}, compactOutput, "")
 		}
 		fmt.Println("# Ticket template")
 		fmt.Println()
@@ -26,12 +27,14 @@ var rulesCmd = &cobra.Command{
 		for _, rule := range tix.Rules() {
 			fmt.Printf("- %s (%s, %s): %s\n", rule.ID, rule.Field, rule.Severity, rule.Description)
 		}
+		fmt.Println()
+		fmt.Print(tix.SizingRubric())
 		return nil
 	},
 }
 
 func init() {
-	rulesCmd.Flags().BoolVar(&jsonOutput, "json", false, "output {template, rules} as JSON")
+	rulesCmd.Flags().BoolVar(&jsonOutput, "json", false, "output {template, rules, sizing} as JSON")
 	rulesCmd.Flags().BoolVar(&compactOutput, "compact", false, "minify JSON output")
 	rootCmd.AddCommand(rulesCmd)
 }

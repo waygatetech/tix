@@ -2,9 +2,40 @@ package tix
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+// The embedded sizing rubric is the source of truth for the limits the draft
+// checks enforce, so it must name every one of them.
+func TestSizingRubricMatchesChecks(t *testing.T) {
+	rubric := SizingRubric()
+	tests := []struct {
+		name string
+		want string
+	}{
+		{"estimate limit", fmt.Sprintf("N <= %d", maxEstimateLines)},
+		{"scope item limit", fmt.Sprintf("has <= %d items", maxSectionItems)},
+		{"schema terms", "`migration`, `schema`, `endpoint`, `api`"},
+		{"ui terms", "`screen`, `page`, `view`, `component`"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(rubric, tt.want) {
+				t.Errorf("sizing rubric does not contain %q", tt.want)
+			}
+		})
+	}
+	for _, rule := range Rules() {
+		if rule.Severity != "warning" || rule.Field != "body" {
+			continue
+		}
+		if !strings.Contains(rubric, "`"+rule.ID+"`") {
+			t.Errorf("sizing rubric does not mention rule %q", rule.ID)
+		}
+	}
+}
 
 // warningErr returns a func yielding the first warning body earns, or nil.
 func warningErr(body string) func() error {

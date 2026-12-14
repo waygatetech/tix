@@ -652,6 +652,8 @@ check "add --json matches show --json" "$dry_json" "$tmp/tix" show "$dry_id" --j
 # tix rules prints the ticket template and the rule registry; add errors cite rule ids
 check "rules prints the template" "## Acceptance criteria" "$tmp/tix" rules
 check "rules prints the Estimate section" "## Estimate" "$tmp/tix" rules
+check "rules prints the sizing rubric" "# Ticket sizing rubric" "$tmp/tix" rules
+check "rules --json has the sizing rubric" '"sizing":"# Ticket sizing rubric' "$tmp/tix" rules --json --compact
 check "rules prints every rule" "- priority-range (priority, error):" "$tmp/tix" rules
 check "rules --json has the template" '{"template":"## Context' "$tmp/tix" rules --json --compact
 check "rules --json lists rules" '{"id":"title-required","field":"title","description":"A ticket needs a non-empty title.","severity":"error"}' "$tmp/tix" rules --json --compact
