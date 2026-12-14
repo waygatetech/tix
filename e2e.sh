@@ -664,5 +664,21 @@ check "add without a title cites its rule" "ticket title is required [title-requ
 check "add without a body cites its rule" "ticket body is required [body-required]" "$tmp/tix" add --project dryrun "x"
 check "add with -p 9 cites its rule" "got 9 [priority-range]" "$tmp/tix" add --project dryrun "x" -b "b" -p 9
 
+# tix add-batch is all or nothing, and indexes link tickets within the batch
+small=$'## Estimate\\n100 lines.\\n'
+big=$'## Estimate\\n900 lines.\\n'
+printf '{"tickets":[{"title":"epic","body":"%s"},{"title":"child","body":"%s","parent_index":0},{"title":"later","body":"%s","depends_on_indexes":[1],"priority":1}]}' "$small" "$small" "$small" >"$tmp/batch-ok.json"
+printf '{"tickets":[{"title":"fine","body":"%s"},{"title":"huge","body":"%s"}]}' "$small" "$big" >"$tmp/batch-big.json"
+check_status "add-batch exits non-zero on an oversized batch" 1 "$tmp/tix" add-batch --project batchy --create --file "$tmp/batch-big.json"
+check "add-batch rejects an oversized batch whole" "nothing was created" "$tmp/tix" add-batch --project dryrun --file "$tmp/batch-big.json"
+check "add-batch --json reports every violation as JSON" '"rule":"estimate-over-limit"' "$tmp/tix" add-batch --project dryrun --file "$tmp/batch-big.json" --json
+check_absent "a rejected batch writes no ticket" '"title":"fine"' "$tmp/tix" list --project dryrun --json --compact
+check "add-batch --dry-run succeeds" "" "$tmp/tix" add-batch --project dryrun --file "$tmp/batch-ok.json" --dry-run
+check_absent "add-batch --dry-run writes nothing" "child" "$tmp/tix" list --project dryrun
+check "add-batch creates the batch" "created 3 in batchy" "$tmp/tix" add-batch --project batchy --create --file "$tmp/batch-ok.json"
+epic_ref=$("$tmp/tix" list --project batchy | awk '/epic/ {print $1; exit}')
+check "add-batch links the child to its epic" "child" "$tmp/tix" list --project batchy --parent "$epic_ref"
+check "add-batch reads stdin" "created 3 in batchy" bash -c "'$tmp/tix' add-batch --project batchy < '$tmp/batch-ok.json'"
+
 echo
 echo "all $pass checks passed"
