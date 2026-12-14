@@ -42,6 +42,9 @@ var addCmd = &cobra.Command{
 		if err := tix.CheckDraft(title, body); err != nil {
 			return err
 		}
+		if err := tix.CheckSizing(body); err != nil {
+			return reportSizingError(cmd.ErrOrStderr(), err)
+		}
 		printWarnings(cmd.ErrOrStderr(), tix.CheckDraftWarnings(title, body))
 
 		if addDryRun && createProject {
@@ -123,6 +126,21 @@ var addCmd = &cobra.Command{
 		fmt.Printf("%s [P%d] %s\n", tix.FormatID(prefix, id, shorts), priority, title)
 		return nil
 	},
+}
+
+// reportSizingError prints the machine-readable rejection as JSON on stderr
+// when --json is set, and returns err so the command still fails. Without
+// --json the returned error carries the same facts as text.
+func reportSizingError(w io.Writer, err error) error {
+	var sizing *tix.SizingError
+	if jsonOutput && errors.As(err, &sizing) {
+		payload, jsonErr := sizing.JSON()
+		if jsonErr != nil {
+			return fmt.Errorf("reporting sizing error: %w", jsonErr)
+		}
+		fmt.Fprintln(w, payload)
+	}
+	return err
 }
 
 // printWarnings reports draft warnings without failing the add.

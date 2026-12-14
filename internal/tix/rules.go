@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -33,7 +32,10 @@ func SizingSummary() string {
 		id := strings.Trim(strings.Fields(cells[1])[0], "`")
 		fmt.Fprintf(&b, "\n- %s: %s", id, strings.TrimSpace(cells[2]))
 	}
-	b.WriteString("\nIf a ticket would break any rule, split it before calling this tool.")
+	b.WriteString("\nIf a ticket would break any rule, split it before calling this tool. " +
+		"A draft that breaks estimate-over-limit, scope-too-long, or schema-ui-mix is rejected " +
+		"with the rule, the observed value against the limit, and how to split; a batch is " +
+		"rejected whole with every failing ticket listed, and nothing is created.")
 	return b.String()
 }
 
@@ -72,9 +74,9 @@ func Rules() []Rule {
 		{ID: "body-required", Field: "body", Description: "A ticket needs a non-empty body.", Severity: "error"},
 		{ID: "priority-range", Field: "priority", Description: "Priority is an integer from 0 (most urgent) to 5.", Severity: "error"},
 		{ID: "estimate-missing", Field: "body", Description: "A ticket body should have an Estimate section.", Severity: "warning"},
-		{ID: "estimate-over-limit", Field: "body", Description: "The Estimate section should state 500 changed lines or fewer.", Severity: "warning"},
-		{ID: "scope-too-long", Field: "body", Description: "Scope and Acceptance criteria should each have 6 items or fewer.", Severity: "warning"},
-		{ID: "schema-ui-mix", Field: "body", Description: "Scope should not mix schema/API work (migration, schema, endpoint, API) with UI work (screen, page, view, component).", Severity: "warning"},
+		{ID: "estimate-over-limit", Field: "body", Description: "The Estimate section must state 500 changed lines or fewer.", Severity: "error"},
+		{ID: "scope-too-long", Field: "body", Description: "Scope and Acceptance criteria must each have 6 items or fewer.", Severity: "error"},
+		{ID: "schema-ui-mix", Field: "body", Description: "Scope must not mix schema/API work (migration, schema, endpoint, API) with UI work (screen, page, view, component).", Severity: "error"},
 	}
 }
 
@@ -132,9 +134,18 @@ var (
 )
 
 // warningChecks is the set of warning rules CheckDraftWarnings runs. Each
-// check cites a rule registered in Rules.
+// check cites a rule registered in Rules. The size and layering rules are
+// errors enforced by CheckSizing; a missing estimate only warns, because it
+// says nothing about size.
 func warningChecks() []DraftCheck {
-	return []DraftCheck{checkEstimateMissing, checkEstimateOverLimit, checkScopeTooLong, checkSchemaUIMix}
+	return []DraftCheck{checkEstimateMissing}
+}
+
+func checkEstimateMissing(title, body string) *RuleError {
+	if _, ok := markdownSection(body, "Estimate"); ok {
+		return nil
+	}
+	return warning("estimate-missing", "ticket has no Estimate section")
 }
 
 // markdownSection returns the lines under a "## heading" line, up to the next
@@ -156,55 +167,6 @@ func markdownSection(body, heading string) ([]string, bool) {
 		}
 	}
 	return lines, found
-}
-
-func checkEstimateMissing(title, body string) *RuleError {
-	if _, ok := markdownSection(body, "Estimate"); ok {
-		return nil
-	}
-	return warning("estimate-missing", "ticket has no Estimate section")
-}
-
-func checkEstimateOverLimit(title, body string) *RuleError {
-	lines, ok := markdownSection(body, "Estimate")
-	if !ok {
-		return nil
-	}
-	match := estimateLinesPattern.FindStringSubmatch(strings.Join(lines, "\n"))
-	if match == nil {
-		return nil
-	}
-	n, err := strconv.Atoi(strings.ReplaceAll(match[1], ",", ""))
-	if err != nil || n <= maxEstimateLines {
-		return nil
-	}
-	return warning("estimate-over-limit", "estimate of %d lines is over %d; split the ticket", n, maxEstimateLines)
-}
-
-func checkScopeTooLong(title, body string) *RuleError {
-	for _, heading := range []string{"Scope", "Acceptance criteria"} {
-		lines, _ := markdownSection(body, heading)
-		items := 0
-		for _, line := range lines {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "-") || strings.HasPrefix(trimmed, "*") {
-				items++
-			}
-		}
-		if items > maxSectionItems {
-			return warning("scope-too-long", "%s has %d items, over %d; split the ticket", heading, items, maxSectionItems)
-		}
-	}
-	return nil
-}
-
-func checkSchemaUIMix(title, body string) *RuleError {
-	lines, _ := markdownSection(body, "Scope")
-	scope := strings.Join(lines, "\n")
-	if schemaTermPattern.MatchString(scope) && uiTermPattern.MatchString(scope) {
-		return warning("schema-ui-mix", "Scope mixes schema/API work with UI work; split them into separate tickets")
-	}
-	return nil
 }
 
 // warning is violation for a rule that must be warning severity.

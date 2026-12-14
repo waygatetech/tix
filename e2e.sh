@@ -126,6 +126,9 @@ check "edit reads body from file" "restore probe via file" "$tmp/tix" edit "$fil
 check "add rejects an unknown project" 'unknown project "acmee"' "$tmp/tix" add --project acmee "typo ticket" -b body
 check "unknown project error lists known ones" "known projects are acme, files, zen" "$tmp/tix" add --project acmee "typo ticket" -b body
 check_status "add with an unknown project exits non-zero" 1 "$tmp/tix" add --project acmee "typo ticket" -b body
+check "add rejects an oversized estimate with rule, observed, limit" "estimate: 900, max 500 [estimate-over-limit]" "$tmp/tix" add --project acme "too big" -b "$(printf '## Estimate\n900 lines.\n')"
+check_status "add rejecting an oversized ticket exits non-zero" 1 "$tmp/tix" add --project acme "too big" -b "$(printf '## Estimate\n900 lines.\n')"
+check "add --json reports the violation as JSON" '"rule":"estimate-over-limit"' "$tmp/tix" add --project acme "too big" --json -b "$(printf '## Estimate\n900 lines.\n')"
 check "list rejects an unknown project" 'unknown project "acmee"' "$tmp/tix" list --project acmee
 check_status "list with an unknown project exits non-zero" 1 "$tmp/tix" list --project acmee
 

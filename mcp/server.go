@@ -4,6 +4,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -194,6 +195,30 @@ func textResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 }
 
+// sizingResult turns a sizing rejection into an error reply whose text is the
+// JSON payload, so a client can parse the rule, observed value, limit, and
+// suggestion instead of reading prose.
+func sizingResult(err error) (*mcp.CallToolResult, any, error) {
+	var payload string
+	var jsonErr error
+	var single *tix.SizingError
+	var batch *tix.BatchSizingError
+	switch {
+	case errors.As(err, &single):
+		payload, jsonErr = single.JSON()
+	case errors.As(err, &batch):
+		payload, jsonErr = batch.JSON()
+	default:
+		return nil, nil, err
+	}
+	if jsonErr != nil {
+		return nil, nil, fmt.Errorf("reporting sizing error: %w", jsonErr)
+	}
+	res := textResult(payload)
+	res.IsError = true
+	return res, nil, nil
+}
+
 // ticketLine is the one-line form shared by list and the add replies.
 func ticketLine(id string, priority int, title string) string {
 	return fmt.Sprintf("%s [P%d] %s", id, priority, title)
@@ -313,6 +338,9 @@ func addTicket(_ context.Context, _ *mcp.CallToolRequest, args addArgs, warn dra
 	if err := tix.CheckDraft(args.Title, args.Body); err != nil {
 		return nil, nil, err
 	}
+	if err := tix.CheckSizing(args.Body); err != nil {
+		return sizingResult(err)
+	}
 	warnings := warn(args.Title, args.Body)
 	if args.Project == "" {
 		return nil, nil, fmt.Errorf("project is required")
@@ -398,6 +426,11 @@ func addTicketBatch(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs
 	// Validate the whole batch before writing any of it: a batch that is going
 	// to be rejected should be rejected whole, not half-inserted.
 	var warnings []string
+	titles := make([]string, len(args.Tickets))
+	bodies := make([]string, len(args.Tickets))
+	for i, ticket := range args.Tickets {
+		titles[i], bodies[i] = ticket.Title, ticket.Body
+	}
 	for i, ticket := range args.Tickets {
 		if err := tix.CheckDraft(ticket.Title, ticket.Body); err != nil {
 			return nil, nil, fmt.Errorf("tickets[%d]: %w", i, err)
@@ -414,6 +447,9 @@ func addTicketBatch(_ context.Context, _ *mcp.CallToolRequest, args addBatchArgs
 				return nil, nil, fmt.Errorf("tickets[%d]: depends_on_indexes must identify earlier tickets in the batch", i)
 			}
 		}
+	}
+	if err := tix.CheckBatchSizing(titles, bodies); err != nil {
+		return sizingResult(err)
 	}
 	project, err := resolveProject(args.Project, args.Create)
 	if err != nil {

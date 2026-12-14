@@ -27,15 +27,15 @@ func TestSizingRubricMatchesChecks(t *testing.T) {
 			}
 		})
 	}
-	for _, rule := range Rules() {
-		if rule.Severity != "warning" || rule.Field != "body" {
-			continue
-		}
-		if !strings.Contains(rubric, "`"+rule.ID+"`") {
-			t.Errorf("sizing rubric does not mention rule %q", rule.ID)
+	for _, id := range append([]string{"estimate-missing"}, sizingRuleIDs...) {
+		if !strings.Contains(rubric, "`"+id+"`") {
+			t.Errorf("sizing rubric does not mention rule %q", id)
 		}
 	}
 }
+
+// sizingRuleIDs are the rules CheckSizing enforces.
+var sizingRuleIDs = []string{"estimate-over-limit", "scope-too-long", "schema-ui-mix"}
 
 func TestSizingSummary(t *testing.T) {
 	summary := SizingSummary()
@@ -60,13 +60,15 @@ func TestSizingSummary(t *testing.T) {
 	}
 }
 
-// warningErr returns a func yielding the first warning body earns, or nil.
-func warningErr(body string) func() error {
+// sizingErr returns a func yielding the first sizing violation body earns as a
+// RuleError citing the registered rule, or nil.
+func sizingErr(body string) func() error {
 	return func() error {
-		if warnings := CheckDraftWarnings("t", body); len(warnings) > 0 {
-			return warnings[0]
+		v := sizingViolations(body)
+		if len(v) == 0 {
+			return nil
 		}
-		return nil
+		return violation(v[0].Rule, "%s", v[0].String())
 	}
 }
 
@@ -93,10 +95,10 @@ func TestRulesCoverValidatorChecks(t *testing.T) {
 		{name: "empty body", err: func() error { return CheckDraft("t", "") }, want: "body-required"},
 		{name: "priority too high", err: func() error { _, err := NewTicket("t", "b", 6, "p", nil); return err }, want: "priority-range"},
 		{name: "priority negative", err: func() error { _, err := NewTicket("t", "b", -1, "p", nil); return err }, want: "priority-range"},
-		{name: "missing estimate", err: warningErr("b"), want: "estimate-missing"},
-		{name: "oversized estimate", err: warningErr("## Estimate\n700 lines.\n"), want: "estimate-over-limit"},
-		{name: "overlong scope", err: warningErr("## Estimate\n10 lines.\n## Scope\n" + strings.Repeat("- x\n", 7)), want: "scope-too-long"},
-		{name: "schema and ui scope", err: warningErr("## Estimate\n10 lines.\n## Scope\n- Add a migration\n- Build a screen\n"), want: "schema-ui-mix"},
+		{name: "missing estimate", err: func() error { return CheckDraftWarnings("t", "b")[0] }, want: "estimate-missing"},
+		{name: "oversized estimate", err: sizingErr("## Estimate\n700 lines.\n"), want: "estimate-over-limit"},
+		{name: "overlong scope", err: sizingErr("## Estimate\n10 lines.\n## Scope\n" + strings.Repeat("- x\n", 7)), want: "scope-too-long"},
+		{name: "schema and ui scope", err: sizingErr("## Estimate\n10 lines.\n## Scope\n- Add a migration\n- Build a screen\n"), want: "schema-ui-mix"},
 	}
 	raised := map[string]bool{}
 	for _, tt := range tests {
@@ -189,7 +191,7 @@ func bodyWith(estimate *string, scopeItems, acceptanceItems int) string {
 	return body + "\n## Relevant rules\nNone.\n"
 }
 
-func TestCheckDraftWarnings(t *testing.T) {
+func TestCheckSizing(t *testing.T) {
 	str := func(s string) *string { return &s }
 	tests := []struct {
 		name string
@@ -197,7 +199,7 @@ func TestCheckDraftWarnings(t *testing.T) {
 		want []string
 	}{
 		{name: "compliant body", body: bodyWith(str("~150 lines including tests."), 3, 3), want: nil},
-		{name: "missing estimate", body: bodyWith(nil, 3, 3), want: []string{"estimate-missing"}},
+		{name: "missing estimate is a warning, not a rejection", body: bodyWith(nil, 3, 3), want: nil},
 		{name: "700 line estimate", body: bodyWith(str("~700 lines including tests."), 3, 3), want: []string{"estimate-over-limit"}},
 		{name: "estimate with comma", body: bodyWith(str("1,200 changed lines."), 3, 3), want: []string{"estimate-over-limit"}},
 		{name: "estimate at limit", body: bodyWith(str("500 lines."), 3, 3), want: nil},
@@ -211,14 +213,102 @@ func TestCheckDraftWarnings(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string
-			for _, w := range CheckDraftWarnings("t", tc.body) {
-				if w.Rule.Severity != "warning" {
-					t.Errorf("rule %q has severity %q", w.Rule.ID, w.Rule.Severity)
-				}
-				got = append(got, w.Rule.ID)
+			for _, v := range sizingViolations(tc.body) {
+				got = append(got, v.Rule)
 			}
 			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
-				t.Fatalf("warnings = %v, want %v", got, tc.want)
+				t.Fatalf("violations = %v, want %v", got, tc.want)
+			}
+			if err := CheckSizing(tc.body); (err != nil) != (len(tc.want) > 0) {
+				t.Fatalf("CheckSizing error = %v, want error: %v", err, len(tc.want) > 0)
+			}
+		})
+	}
+}
+
+// Each violation must carry every field a caller needs to fix the draft.
+func TestSizingViolationDetails(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name         string
+		body         string
+		rule         string
+		section      string
+		observed     string
+		limit        string
+		suggestionIn string
+	}{
+		{name: "estimate over limit", body: bodyWith(str("1,200 changed lines."), 3, 3), rule: "estimate-over-limit", section: "estimate", observed: "1200", limit: "max 500", suggestionIn: "at least 3 tickets"},
+		{name: "scope too long", body: bodyWith(str("100 lines."), 7, 3), rule: "scope-too-long", section: "scope", observed: "7", limit: "max 6", suggestionIn: "at least 2 tickets"},
+		{name: "acceptance too long", body: bodyWith(str("100 lines."), 3, 13), rule: "scope-too-long", section: "acceptance_criteria", observed: "13", limit: "max 6", suggestionIn: "at least 3 tickets"},
+		{name: "schema and ui", body: "## Scope\n- Add a migration\n- Build a Screen\n\n## Estimate\n50 lines.\n", rule: "schema-ui-mix", section: "scope", observed: `schema term "migration" and UI term "screen"`, limit: "one layer per ticket", suggestionIn: "--depends-on"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error = CheckSizing(tc.body)
+			var sizing *SizingError
+			if !errors.As(err, &sizing) || len(sizing.Violations) != 1 {
+				t.Fatalf("got %v, want one violation", err)
+			}
+			v := sizing.Violations[0]
+			if v.Rule != tc.rule || v.Section != tc.section || v.Observed != tc.observed || v.Limit != tc.limit {
+				t.Errorf("violation = %+v, want rule %q section %q observed %q limit %q", v, tc.rule, tc.section, tc.observed, tc.limit)
+			}
+			if !strings.Contains(v.Suggestion, tc.suggestionIn) || strings.Contains(v.Suggestion, "\n") {
+				t.Errorf("suggestion %q should be one line containing %q", v.Suggestion, tc.suggestionIn)
+			}
+			payload, err := sizing.JSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{`"rule"`, `"section"`, `"observed"`, `"limit"`, `"suggestion"`} {
+				if !strings.Contains(payload, key) {
+					t.Errorf("JSON %s lacks %s", payload, key)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckBatchSizing(t *testing.T) {
+	est := "50 lines."
+	ok := bodyWith(&est, 3, 3)
+	big := bodyWith(&est, 9, 3)
+	tests := []struct {
+		name      string
+		bodies    []string
+		wantIndex []int
+	}{
+		{name: "all fit", bodies: []string{ok, ok}, wantIndex: nil},
+		{name: "one fails", bodies: []string{ok, big, ok}, wantIndex: []int{1}},
+		{name: "every failure is listed", bodies: []string{big, ok, bodyWith(&est, 3, 9)}, wantIndex: []int{0, 2}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			titles := make([]string, len(tc.bodies))
+			for i := range titles {
+				titles[i] = fmt.Sprintf("t%d", i)
+			}
+			err := CheckBatchSizing(titles, tc.bodies)
+			var batch *BatchSizingError
+			if tc.wantIndex == nil {
+				if err != nil {
+					t.Fatalf("got %v, want nil", err)
+				}
+				return
+			}
+			if !errors.As(err, &batch) {
+				t.Fatalf("got %v, want a BatchSizingError", err)
+			}
+			var got []int
+			for _, ticket := range batch.Tickets {
+				got = append(got, ticket.Index)
+				if ticket.Title != titles[ticket.Index] || len(ticket.Violations) == 0 {
+					t.Errorf("ticket entry %+v is missing its title or violations", ticket)
+				}
+			}
+			if fmt.Sprint(got) != fmt.Sprint(tc.wantIndex) {
+				t.Fatalf("failing indexes = %v, want %v", got, tc.wantIndex)
 			}
 		})
 	}
@@ -247,22 +337,25 @@ func TestCheckSchemaUIMix(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := checkSchemaUIMix("t", tc.body) != nil
+			got := len(schemaUIMixViolations(tc.body)) > 0
 			if got != tc.want {
-				t.Fatalf("checkSchemaUIMix warned = %v, want %v", got, tc.want)
+				t.Fatalf("schema-ui-mix violated = %v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestWarningRulesRegistered(t *testing.T) {
+func TestSizingRulesRegisteredAsErrors(t *testing.T) {
 	severity := map[string]string{}
 	for _, rule := range Rules() {
 		severity[rule.ID] = rule.Severity
 	}
-	for _, id := range []string{"estimate-missing", "estimate-over-limit", "scope-too-long", "schema-ui-mix"} {
-		if severity[id] != "warning" {
-			t.Errorf("rule %q severity = %q, want warning", id, severity[id])
+	for _, id := range sizingRuleIDs {
+		if severity[id] != "error" {
+			t.Errorf("rule %q severity = %q, want error", id, severity[id])
 		}
+	}
+	if severity["estimate-missing"] != "warning" {
+		t.Errorf("estimate-missing severity = %q, want warning", severity["estimate-missing"])
 	}
 }

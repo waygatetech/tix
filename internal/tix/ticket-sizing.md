@@ -4,7 +4,11 @@ This is the single source of truth for when a ticket is too big and must be spli
 Check a draft against every rule before filing it. A draft that fails any rule is
 split, not shipped as one ticket.
 
-Rules marked **tix** are also run by `tix add` as warnings (see `internal/tix/rules.go`).
+Rules marked **tix** are enforced when a ticket is submitted: `tix add`, `tix_add`, and
+`tix_add_batch` reject a draft that breaks one (see `internal/tix/sizing.go`). The
+rejection names the rule, the observed value against the limit, and how to split. A batch
+is checked up front and rejected whole, with every failing ticket listed.
+`estimate-missing` only warns, because a missing estimate says nothing about size.
 Rules marked **process** are not machine-checked; the author checks them by hand.
 
 ## Draft rules
