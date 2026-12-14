@@ -37,6 +37,29 @@ func TestSizingRubricMatchesChecks(t *testing.T) {
 	}
 }
 
+func TestSizingSummary(t *testing.T) {
+	summary := SizingSummary()
+	tests := []struct {
+		name string
+		want string
+	}{
+		{"states the rules are checked", "tix checks each draft"},
+		{"draft rule", "- estimate-over-limit: Estimate is within the line budget"},
+		{"split piece rule", "- piece-deps-forward-only: Dependencies point backward"},
+		{"split instruction", "If a ticket would break any rule, split it before calling this tool."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if !strings.Contains(summary, tt.want) {
+				t.Errorf("SizingSummary() = %q, want it to contain %q", summary, tt.want)
+			}
+		})
+	}
+	if strings.Contains(summary, "|") {
+		t.Errorf("SizingSummary() leaked table markup: %q", summary)
+	}
+}
+
 // warningErr returns a func yielding the first warning body earns, or nil.
 func warningErr(body string) func() error {
 	return func() error {

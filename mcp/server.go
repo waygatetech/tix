@@ -44,7 +44,7 @@ func newServer(version string, warn draftWarner) *mcp.Server {
 		Description: "Create a new ticket in a project. Set parent_id to file it under an " +
 			"epic and depends_on_ids for tickets that must finish first. The project " +
 			"must already exist; call tix_projects to see the names, or pass " +
-			"create=true to make a new one. " + sizeRule,
+			"create=true to make a new one.\n" + tix.SizingSummary(),
 		InputSchema: inputSchema[addArgs](),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args addArgs) (*mcp.CallToolResult, any, error) {
 		return addTicket(ctx, req, args, warn)
@@ -60,7 +60,7 @@ func newServer(version string, warn draftWarner) *mcp.Server {
 			"depends_on_indexes / depends_on_ids. Tickets are worked in the order " +
 			"listed within a priority, so list them in the order they should be done. " +
 			"The project must already exist; call tix_projects to see the " +
-			"names, or pass create=true to make a new one. " + sizeRule,
+			"names, or pass create=true to make a new one.\n" + tix.SizingSummary(),
 		InputSchema: inputSchema[addBatchArgs](),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, args addBatchArgs) (*mcp.CallToolResult, any, error) {
 		return addTicketBatch(ctx, req, args, warn)

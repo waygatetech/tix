@@ -25,6 +25,7 @@ var addDryRun bool
 var addCmd = &cobra.Command{
 	Use:               "add",
 	Short:             "Add a ticket to the list",
+	Long:              "Add a ticket to the list.\n\n" + tix.SizingSummary(),
 	PersistentPreRunE: initDB,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if body != "" && bodyFile != "" {

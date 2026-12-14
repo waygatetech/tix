@@ -183,7 +183,7 @@ func TestAddToolDescriptionsCarrySizing(t *testing.T) {
 			if !ok {
 				t.Fatalf("tools/list has no %s", name)
 			}
-			if !strings.Contains(got, sizeRule) {
+			if !strings.Contains(got, tix.SizingSummary()) {
 				t.Fatalf("%s description = %q, want it to carry the sizing rule", name, got)
 			}
 		})

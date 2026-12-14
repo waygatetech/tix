@@ -16,6 +16,27 @@ var sizingRubric string
 // agent guidance both point at it, and tix rules prints it.
 func SizingRubric() string { return sizingRubric }
 
+// SizingSummary is the compact form of the rubric for tool and command
+// descriptions: one line saying the rules exist and are checked, a terse list
+// with one "id: rule" line per table row, and the split instruction. The list
+// is read from the embedded rubric, so editing a rule there updates every
+// description that carries it.
+func SizingSummary() string {
+	var b strings.Builder
+	b.WriteString("Ticket sizing rules apply to every ticket, and tix checks each draft against them. Rules:")
+	for _, line := range strings.Split(sizingRubric, "\n") {
+		cells := strings.Split(line, "|")
+		// A rule row is "| `id` | Rule | ..." and so has an empty first cell.
+		if len(cells) < 4 || !strings.HasPrefix(strings.TrimSpace(cells[1]), "`") {
+			continue
+		}
+		id := strings.Trim(strings.Fields(cells[1])[0], "`")
+		fmt.Fprintf(&b, "\n- %s: %s", id, strings.TrimSpace(cells[2]))
+	}
+	b.WriteString("\nIf a ticket would break any rule, split it before calling this tool.")
+	return b.String()
+}
+
 // TicketTemplate is the canonical shape of a ticket body.
 const TicketTemplate = `## Context
 Why this work exists: the problem, who has it, and what it blocks.
