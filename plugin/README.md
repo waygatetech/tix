@@ -34,3 +34,4 @@ claude --plugin-dir ./plugin
 - `/no-comments` skill: typed-only. Removes narration, banners, commented-out code, and workaround sermons from Go comments in the diff against the default branch, or in the files you name. Nothing in `next-ticket` runs it.
 - `comment-reviewer` agent: a read-only agent that reports Go comments to remove, keeping godoc, `//go:` directives, build tags, license headers, and reasoned `//nolint`. Used by `/no-comments`.
 - `scout` agent: a read-only agent that locates the code needed to answer one narrow repository question.
+- `test-writer` agent: writes tests that match the repo's conventions and never edits the implementation. It prefers no new test over a bad one, and rejects tests that would pass if every function returned nothing. Used by `next-ticket` step 8.
