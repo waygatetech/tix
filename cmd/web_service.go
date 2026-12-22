@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -46,25 +44,6 @@ func webServiceSudoLine() string {
 	return fmt.Sprintf("echo '%s' | sudo tee -a /etc/hosts", webServiceHostsLine())
 }
 
-// requireDarwin reports why the service commands do nothing elsewhere. launchd
-// is macOS's, and a systemd or Windows equivalent would be a different plist, a
-// different loader, and a different answer for .local — so tix declines rather
-// than pretending.
-func requireDarwin() error {
-	if runtime.GOOS != "darwin" {
-		return fmt.Errorf("tix web install is macOS-only (launchd); on %s, run `tix web` under whatever supervisor you already use", runtime.GOOS)
-	}
-	return nil
-}
-
-func webServicePlistPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, "Library", "LaunchAgents", webServiceLabel+".plist"), nil
-}
-
 func webServiceLogPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -73,10 +52,9 @@ func webServiceLogPath() (string, error) {
 	return filepath.Join(home, ".tix", "web.log"), nil
 }
 
-// webServiceTarget names the agent to launchctl. gui/<uid> is the per-user
-// domain, which is what keeps this a login agent rather than a system daemon.
+// webServiceTarget names the agent to launchctl.
 func webServiceTarget() string {
-	return fmt.Sprintf("gui/%d/%s", os.Getuid(), webServiceLabel)
+	return launchTarget(webServiceLabel)
 }
 
 // webServicePlist renders the launchd job. It passes --global because a login
@@ -84,48 +62,16 @@ func webServiceTarget() string {
 // to pick a database off the filesystem, applied to a process that starts
 // before you have opened a terminal at all.
 func webServicePlist(execPath string, port int, logPath string) (string, error) {
-	var body bytes.Buffer
-	body.WriteString(xml.Header)
-	body.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
-	body.WriteString("<plist version=\"1.0\">\n<dict>\n")
-
-	write := func(key, value string) error {
-		var escaped bytes.Buffer
-		if err := xml.EscapeText(&escaped, []byte(value)); err != nil {
-			return err
-		}
-		fmt.Fprintf(&body, "\t<key>%s</key>\n\t<string>%s</string>\n", key, escaped.String())
-		return nil
-	}
-
-	if err := write("Label", webServiceLabel); err != nil {
-		return "", err
-	}
-
-	body.WriteString("\t<key>ProgramArguments</key>\n\t<array>\n")
-	for _, arg := range []string{execPath, "web", "--global", "--port", strconv.Itoa(port)} {
-		var escaped bytes.Buffer
-		if err := xml.EscapeText(&escaped, []byte(arg)); err != nil {
-			return "", err
-		}
-		fmt.Fprintf(&body, "\t\t<string>%s</string>\n", escaped.String())
-	}
-	body.WriteString("\t</array>\n")
-
 	// RunAtLoad starts it at login; KeepAlive restarts it if it dies, which is
 	// the whole difference between this and remembering to run `tix web`.
-	body.WriteString("\t<key>RunAtLoad</key>\n\t<true/>\n")
-	body.WriteString("\t<key>KeepAlive</key>\n\t<true/>\n")
+	return launchAgentPlist(webServiceLabel,
+		[]string{execPath, "web", "--global", "--port", strconv.Itoa(port)},
+		"\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>KeepAlive</key>\n\t<true/>\n",
+		logPath)
+}
 
-	if err := write("StandardOutPath", logPath); err != nil {
-		return "", err
-	}
-	if err := write("StandardErrorPath", logPath); err != nil {
-		return "", err
-	}
-
-	body.WriteString("</dict>\n</plist>\n")
-	return body.String(), nil
+func requireWebServiceSupport() error {
+	return requireDarwin("tix web install", "run `tix web` under whatever supervisor you already use")
 }
 
 // hostsEntryPresent reports whether the given hosts-file text already points
@@ -188,29 +134,6 @@ func webServiceListening(port int) bool {
 	return true
 }
 
-// webServiceExec resolves the binary the agent should run. launchd needs a real
-// path that survives a shell it will never start, and symlinks are resolved so
-// that replacing a version-manager shim later does not silently repoint the
-// running service.
-func webServiceExec() (string, error) {
-	path, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
-	}
-	return filepath.Abs(path)
-}
-
-// launchctlRun runs a launchctl subcommand, returning its combined output so
-// callers can decide whether a failure is worth reporting. bootout on a job
-// that was never loaded fails, and that failure is not interesting.
-func launchctlRun(args ...string) (string, error) {
-	out, err := exec.Command("launchctl", args...).CombinedOutput()
-	return string(out), err
-}
-
 var webInstallCmd = &cobra.Command{
 	Use:   "install",
 	Short: "Install the dashboard as a launchd agent so it is always running",
@@ -224,15 +147,15 @@ Reaching it by name needs one line in /etc/hosts. That is the only root-owned
 step, and tix prints the command rather than running it.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := requireDarwin(); err != nil {
+		if err := requireWebServiceSupport(); err != nil {
 			return err
 		}
 
-		execPath, err := webServiceExec()
+		execPath, err := launchAgentExec()
 		if err != nil {
 			return fmt.Errorf("find the tix binary: %w", err)
 		}
-		plistPath, err := webServicePlistPath()
+		plistPath, err := launchAgentPath(webServiceLabel)
 		if err != nil {
 			return err
 		}
@@ -258,14 +181,14 @@ step, and tix prints the command rather than running it.`,
 
 		// Replacing a loaded job means unloading it first; the unload fails
 		// when nothing was loaded, which is the ordinary first install.
-		launchctlRun("bootout", webServiceTarget())
-		if out, err := launchctlRun("bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), plistPath); err != nil {
+		launchctlRun(cmd.Context(), "bootout", webServiceTarget())
+		if out, err := launchctlRun(cmd.Context(), "bootstrap", launchDomain(), plistPath); err != nil {
 			return fmt.Errorf("launchctl bootstrap: %w: %s", err, strings.TrimSpace(out))
 		}
 		// bootstrap registers the job but does not reliably run it in the same
 		// breath, so install would otherwise mean "running after your next
 		// login" while reporting success now.
-		if out, err := launchctlRun("kickstart", "-k", webServiceTarget()); err != nil {
+		if out, err := launchctlRun(cmd.Context(), "kickstart", "-k", webServiceTarget()); err != nil {
 			return fmt.Errorf("launchctl kickstart: %w: %s", err, strings.TrimSpace(out))
 		}
 
@@ -295,16 +218,16 @@ var webUninstallCmd = &cobra.Command{
 	Short: "Stop the dashboard agent and remove its launchd job",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := requireDarwin(); err != nil {
+		if err := requireWebServiceSupport(); err != nil {
 			return err
 		}
 
-		plistPath, err := webServicePlistPath()
+		plistPath, err := launchAgentPath(webServiceLabel)
 		if err != nil {
 			return err
 		}
 
-		launchctlRun("bootout", webServiceTarget())
+		launchctlRun(cmd.Context(), "bootout", webServiceTarget())
 		if err := os.Remove(plistPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove %s: %w", plistPath, err)
 		}
@@ -326,11 +249,11 @@ var webStatusCmd = &cobra.Command{
 	Short: "Report whether the dashboard agent is installed, running, and reachable",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if err := requireDarwin(); err != nil {
+		if err := requireWebServiceSupport(); err != nil {
 			return err
 		}
 
-		plistPath, err := webServicePlistPath()
+		plistPath, err := launchAgentPath(webServiceLabel)
 		if err != nil {
 			return err
 		}
@@ -342,7 +265,7 @@ var webStatusCmd = &cobra.Command{
 		}
 		fmt.Fprintf(stdout, "agent:    %s\n", yesNo(installed, plistPath, "not installed (run `tix web install`)"))
 
-		_, loadErr := launchctlRun("print", webServiceTarget())
+		_, loadErr := launchctlRun(cmd.Context(), "print", webServiceTarget())
 		fmt.Fprintf(stdout, "loaded:   %s\n", yesNo(loadErr == nil, "yes", "no"))
 
 		port := webServicePort
