@@ -31,16 +31,14 @@ func get(t *testing.T, handler http.HandlerFunc, target string) *httptest.Respon
 	return recorder
 }
 
-// webTestMux mirrors the routes wired up in webCmd.RunE, since the edit
-// handler reads its id from a pattern that only a ServeMux populates.
+// webTestMux is the served mux, since the edit handler reads its id from a
+// pattern that only a ServeMux populates.
 func webTestMux() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", webHandler)
-	mux.HandleFunc("/api/dashboard", webAPIHandler)
-	mux.HandleFunc("GET /metrics", webMetricsHandler)
-	mux.HandleFunc("POST /api/tickets", webCreateTicketHandler)
-	mux.HandleFunc("PATCH /api/tickets/{id}", webEditTicketHandler)
-	return mux
+	return newWebMux(webTestToken(), webDefaultPort)
+}
+
+func webTestToken() string {
+	return strings.Repeat("ab", webTokenBytes)
 }
 
 func do(t *testing.T, mux *http.ServeMux, method, target string, body any) *httptest.ResponseRecorder {
@@ -59,6 +57,8 @@ func do(t *testing.T, mux *http.ServeMux, method, target string, body any) *http
 
 	req := httptest.NewRequest(method, target, reader)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+webTestToken())
+	req.Host = fmt.Sprintf("localhost:%d", webDefaultPort)
 	recorder := httptest.NewRecorder()
 	mux.ServeHTTP(recorder, req)
 	return recorder

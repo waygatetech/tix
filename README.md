@@ -104,6 +104,7 @@ tix stale --project acme
 - `tix rm [id] --project NAME` — remove a ticket from a project.
 - `tix prefix [project] [prefix]` — show ticket ID prefixes, or pin one for a project.
 - `tix web [--port N] [--global]` — serve the cross-project dashboard at `http://localhost:7433`.
+- `tix web open [--port N] [--host NAME]` — open the dashboard with permission to create and edit tickets.
 - `tix web install|uninstall|status [--port N]` — run that dashboard as a macOS login agent, always available at `http://tix.local:7433`.
 - `tix best-practices [--json] [--compact] [--fields FIELDS]` — print terse workflow guidance, handy for scripting or onboarding an AI agent.
 - `tix rules [--json] [--compact]` — print the canonical ticket template (Context / Scope / Out of scope / Acceptance criteria / Estimate / Relevant rules), the rules drafts are checked against, and the sizing rubric that says when a ticket must be split (source: `internal/tix/ticket-sizing.md`, embedded in the binary), as markdown ready to paste into a prompt. `--json` prints `{"template": string, "rules": [{"id": string, "field": string, "description": string, "severity": "error" | "warning"}], "sizing": string}`. A check that fails names its rule id in brackets, e.g. `ticket body is required [body-required]`.
@@ -190,7 +191,12 @@ tix prefix frontend fe  # pin it
 ```sh
 tix web            # http://localhost:7433
 tix web --port 9000
+tix web open       # open it in a browser that is allowed to make changes
 ```
+
+Anyone who can reach the server can read it, and on a shared machine that includes other accounts. Changing tickets needs a token kept in `~/.tix/web-token`, readable only by you. Run `tix web open` once per browser (add `--port` if you changed it); the browser remembers the token for that address. `--host localhost` or `--host tix.local` picks which address. Don't open it while the server is stopped: whatever else holds the port would receive the token.
+
+Scripts that write must send `Authorization: Bearer <token>` and `Content-Type: application/json`.
 
 It reads the same database the CLI writes, so it needs no setup and nothing to keep in sync. The page gives you:
 

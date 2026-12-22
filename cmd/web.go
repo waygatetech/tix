@@ -3,6 +3,7 @@ package cmd
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -27,8 +28,8 @@ const webDefaultPort = 7433
 
 // tix web is the one view a per-repo tracker cannot offer: every project's
 // backlog on one page, because every project lives in one database. It stays
-// bound to localhost — it reads and writes the same file the CLI does, so
-// there is nothing here to authenticate beyond that.
+// bound to loopback. Reads are open to anything that can reach it; writes are
+// guarded by requireWebWrite.
 var webCmd = &cobra.Command{
 	Use:   "web",
 	Short: "Serve a cross-project dashboard of every ticket",
@@ -41,22 +42,44 @@ var webCmd = &cobra.Command{
 		return initDB(cmd, args)
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		mux := http.NewServeMux()
-		mux.HandleFunc("/", webHandler)
-		mux.HandleFunc("/api/dashboard", webAPIHandler)
-		mux.HandleFunc("GET /metrics", webMetricsHandler)
-		mux.HandleFunc("POST /api/tickets", webCreateTicketHandler)
-		mux.HandleFunc("PATCH /api/tickets/{id}", webEditTicketHandler)
+		if webPort < 1 || webPort > 65535 {
+			return fmt.Errorf("port %d is out of range", webPort)
+		}
+		token, err := loadWebToken(cmd.Context())
+		if err != nil {
+			return err
+		}
+		listeners, err := listenLoopback(cmd.Context(), webPort)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(cmd.OutOrStdout(), "tix web running at http://localhost:%d\n", webPort)
+		fmt.Fprintf(cmd.OutOrStdout(), "to make changes from the browser, run: tix web open --port %d\n", webPort)
 
-		addr := fmt.Sprintf("localhost:%d", webPort)
-		fmt.Fprintf(cmd.OutOrStdout(), "tix web running at http://%s\n", addr)
-		return http.ListenAndServe(addr, mux)
+		server := &http.Server{Handler: newWebMux(token, webPort)}
+		failed := make(chan error, len(listeners))
+		for _, listener := range listeners {
+			go func() { failed <- server.Serve(listener) }()
+		}
+		return fmt.Errorf("serving dashboard: %w", errors.Join(<-failed, server.Close()))
 	},
+}
+
+// newWebMux wires the dashboard routes for a server on the given port.
+func newWebMux(token string, port int) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", webHandler)
+	mux.HandleFunc("/api/dashboard", webAPIHandler)
+	mux.HandleFunc("GET /metrics", webMetricsHandler)
+	mux.HandleFunc("POST /api/tickets", requireWebWrite(token, port, webCreateTicketHandler))
+	mux.HandleFunc("PATCH /api/tickets/{id}", requireWebWrite(token, port, webEditTicketHandler))
+	return mux
 }
 
 func init() {
 	webCmd.Flags().IntVar(&webPort, "port", webDefaultPort, "port to serve on")
 	webCmd.Flags().BoolVar(&webGlobal, "global", false, "serve the global database, ignoring any repo-local one")
+	webCmd.AddCommand(newWebOpenCmd())
 	rootCmd.AddCommand(webCmd)
 }
 
