@@ -288,6 +288,16 @@ tix backup                  # snapshot, then remove routine snapshots older than
 tix backup --keep-days 30
 ```
 
+On macOS, a launchd agent can take the snapshot every day:
+
+```bash
+tix backup install    # run at 12:00 and at every login
+tix backup status     # exits 1 if snapshots are unhealthy
+tix backup uninstall  # remove the job; snapshots are kept
+```
+
+The agent backs up `~/.tix/tix.db`; a `TIX_DB` set in your shell does not reach it, and repo-local databases are not included. It keeps routine snapshots for 14 days. `status` reports unhealthy when the job is not installed or loaded, the last run failed, or the last snapshot is missing or more than 26 hours old. Failures are logged to `~/.tix/backup.log`.
+
 Snapshots are written under `~/.backups/tix/`, readable only by you. Each one is checked (it opens, passes `PRAGMA integrity_check`, and has the expected schema version) before it gets its final name.
 
 - `snapshots/` holds what `tix backup` writes. Retention applies to every database's snapshots here.
