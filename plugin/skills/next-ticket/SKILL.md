@@ -275,6 +275,11 @@ Standing rules for the whole run:
 
     - run the narrowest useful build/test/check during iteration.
     - avoid repeatedly running the full suite.
+    - before committing, run the `blast-radius` skill when the plan's
+      `contracts_changed` is non-empty or the diff touches a signal listed in
+      `.claude/hooks/blast-radius-signals.md`. When `contracts_changed` is empty
+      and no signal matches, skip it. It is read-only; if its verdict is
+      `fails` or `unproven`, stop and tell the user.
 
     Prefer, in order: static invariants, format/parse/typecheck,
     focused tests, broader tests, integration/live verification.
