@@ -26,6 +26,6 @@ stop. If the user wants whichever ticket is next, that is `/next-ticket`.
 
 3. Print the ticket title for the user to view.
 
-4. Read `~/.claude/skills/next-ticket/SKILL.md`. Follow its standing rules, then
+4. Load the `next-ticket` skill from this plugin with the Skill tool. Follow its standing rules, then
    its steps from step 3 (the worktree) through the end, using this ticket and
    its `project`. Its steps 1 and 2 are already done.
