@@ -689,6 +689,7 @@ check "add-batch reads stdin" "created 3 in batchy" bash -c "'$tmp/tix' add-batc
 # backup writes under HOME, so isolate it from the user's real one
 check "backup writes a snapshot" "$tmp/backup-home/.backups/tix/snapshots/tix-" env HOME="$tmp/backup-home" "$tmp/tix" backup
 check_status "backup rejects a zero retention" 1 env HOME="$tmp/backup-home" "$tmp/tix" backup --keep-days 0
+check "backup rejects a retention that would overflow" "--keep-days must be from 1 to" env HOME="$tmp/backup-home" "$tmp/tix" backup --keep-days 999999
 
 echo
 echo "all $pass checks passed"

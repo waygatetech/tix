@@ -449,7 +449,13 @@ func migrate() error {
 	// verified copy.
 	if version < len(migrations) {
 		if err := backupBeforeMigration(context.Background(), version); err != nil {
-			return fmt.Errorf("backing up before migrating: %w", err)
+			// Another process migrating first makes the snapshot's version
+			// disagree. Start over from where it left the database.
+			current, versionErr := schemaVersion()
+			if versionErr == nil && current > version {
+				return migrate()
+			}
+			return fmt.Errorf("backing up before migrating: %w", errors.Join(err, versionErr))
 		}
 	}
 	for i := version; i < len(migrations); i++ {

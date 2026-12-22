@@ -41,9 +41,11 @@ Rulings (Brian, 2026-12-22): retention is the `--keep-days` flag, default 14;
 snapshot names carry a short hash of the database path.
 
 - `internal/tix/backup.go`: `VACUUM INTO` a pre-created 0600 temporary file,
-  verify it through an immutable read-only open (`integrity_check`,
-  `user_version` equals the source's), then rename to its final name. A failed
-  snapshot is removed and never carries a final name.
+  verify it (`integrity_check`, `user_version` equals the source's), then
+  rename to its final name. A failed snapshot is removed and never carries a
+  final name. Verification opens with `mode=rw`, not immutable as first
+  planned: on a read-only or immutable open, `integrity_check` reports `ok`
+  without testing CHECK constraints.
 - `migrate()` takes a pre-migration snapshot when migrations are pending and
   the database has at least one table.
 - Pruning runs after a successful `tix backup`, matches only routine snapshot

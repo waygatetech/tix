@@ -8,6 +8,10 @@ import (
 	"github.com/waygatetech/tix/internal/tix"
 )
 
+// maxKeepDays is a century. A time.Duration overflows a little under three
+// centuries, which would put the cutoff in the future and prune everything.
+const maxKeepDays = 36500
+
 var backupKeepDays int
 
 var backupCmd = &cobra.Command{
@@ -16,8 +20,8 @@ var backupCmd = &cobra.Command{
 	Args:              cobra.NoArgs,
 	PersistentPreRunE: initDB,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if backupKeepDays < 1 {
-			return fmt.Errorf("--keep-days must be at least 1, got %d", backupKeepDays)
+		if backupKeepDays < 1 || backupKeepDays > maxKeepDays {
+			return fmt.Errorf("--keep-days must be from 1 to %d, got %d", maxKeepDays, backupKeepDays)
 		}
 		result, err := tix.Backup(cmd.Context(), time.Duration(backupKeepDays)*24*time.Hour)
 		if result.Path != "" {
