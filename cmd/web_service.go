@@ -281,11 +281,11 @@ step, and tix prints the command rather than running it.`,
 		}
 
 		if hostsConfigured() {
-			fmt.Fprintf(stdout, "\nopen http://%s:%d\n", webServiceHost, webServicePort)
+			fmt.Fprintf(stdout, "\nrun: tix web open --port %d\n", webServicePort)
 			return nil
 		}
-		fmt.Fprintf(stdout, "\nOne step left — point %s at loopback:\n\n    %s\n\nThen open http://%s:%d\n",
-			webServiceHost, webServiceSudoLine(), webServiceHost, webServicePort)
+		fmt.Fprintf(stdout, "\nOne step left — point %s at loopback:\n\n    %s\n\nThen run: tix web open --port %d\n",
+			webServiceHost, webServiceSudoLine(), webServicePort)
 		return nil
 	},
 }

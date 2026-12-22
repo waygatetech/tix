@@ -543,7 +543,7 @@ check "stats counts cycle time for a claimed ticket" '"cycle_p50_hours"' "$tmp/t
 # web: the dashboard is the one view that needs every project at once, and its
 # page is a template the compiler cannot check, so serve it for real and look
 web_port=$((20000 + RANDOM % 20000))
-"$tmp/tix" web --port "$web_port" >"$tmp/web.log" 2>&1 &
+HOME="$tmp/web-home" "$tmp/tix" web --port "$web_port" >"$tmp/web.log" 2>&1 &
 web_pid=$!
 trap 'kill "$web_pid" 2>/dev/null || true; rm -rf "$tmp" 2>/dev/null || true' EXIT
 
@@ -569,6 +569,18 @@ check "web shows where a project's code lives" "$repo" cat "$tmp/web.html"
 check "web api serves the same view as json" '"status_counts"' curl -fsS "http://localhost:$web_port/api/dashboard"
 check "web api includes prefixed refs" '"ref"' curl -fsS "http://localhost:$web_port/api/dashboard"
 check_status "web 404s on an unknown path" 22 curl -fsS "http://localhost:$web_port/nope"
+
+web_write() {
+  curl -sS -w ' %{http_code}' -X POST "http://localhost:$web_port/api/tickets" \
+    -d '{"title":"from the web","project":"claimy"}' "$@"
+}
+web_auth="Authorization: Bearer $(cat "$tmp/web-home/.tix/web-token")"
+web_json="Content-Type: application/json"
+check "web refuses a write without the token" "401" web_write -H "$web_json"
+check "web refuses a cross-origin text/plain write" "403" web_write -H "Content-Type: text/plain" -H "Origin: http://evil.example"
+check "web refuses a forged host" "403" web_write -H "$web_json" -H "$web_auth" -H "Host: evil.example"
+check "web accepts a write with the token" "201" web_write -H "$web_json" -H "$web_auth"
+check_absent "web log does not contain the token" "${web_auth##* }" cat "$tmp/web.log"
 
 kill "$web_pid" 2>/dev/null || true
 wait "$web_pid" 2>/dev/null || true

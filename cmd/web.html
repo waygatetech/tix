@@ -395,6 +395,23 @@
 (function () {
   var root = document.documentElement;
 
+  // `tix web open` hands over the write token in the URL fragment. Keep it for
+  // later visits and take it out of the address bar.
+  var token = "";
+  var handoff = /^#token=([0-9a-f]+)$/.exec(location.hash);
+  if (handoff) {
+    token = handoff[1];
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try {
+    if (handoff) localStorage.setItem("tix-token", token);
+    else token = localStorage.getItem("tix-token") || "";
+  } catch (e) {}
+
+  function writeHeaders() {
+    return { "Content-Type": "application/json", "Authorization": "Bearer " + token };
+  }
+
   document.getElementById("theme").addEventListener("click", function () {
     var dark = matchMedia("(prefers-color-scheme: dark)").matches;
     var current = root.dataset.theme || (dark ? "dark" : "light");
@@ -621,7 +638,7 @@
       var childID = dragged.dataset.id;
       fetch("/api/tickets/" + childID, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: writeHeaders(),
         body: JSON.stringify({ parent_id: row.dataset.id })
       }).then(function (res) {
         if (!res.ok) return apiError(res);
@@ -683,7 +700,7 @@
       };
       fetch("/api/tickets", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: writeHeaders(),
         body: JSON.stringify(payload)
       }).then(function (res) {
         if (!res.ok) return apiError(res);
@@ -790,7 +807,7 @@
       };
       fetch("/api/tickets/" + id, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: writeHeaders(),
         body: JSON.stringify(payload)
       }).then(function (res) {
         if (!res.ok) return apiError(res);
