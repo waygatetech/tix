@@ -50,3 +50,6 @@ ticket-rules:
 self-update:
   owner: brian
   module: cmd/update.go
+claude-plugin:
+  module: plugin/.claude-plugin/plugin.json
+  owner: brian
