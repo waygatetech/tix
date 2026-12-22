@@ -49,7 +49,7 @@ ticket-rules:
   module: internal/tix/rules.go
 self-update:
   owner: brian
+  module: cmd/update.go
 claude-plugin:
   module: plugin/.claude-plugin/plugin.json
   owner: brian
-  module: cmd/update.go
