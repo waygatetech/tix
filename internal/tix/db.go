@@ -1,6 +1,7 @@
 package tix
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -443,6 +444,13 @@ func migrate() error {
 			"database schema version %d is newer than this tix understands (%d); upgrade tix",
 			version, len(migrations),
 		)
+	}
+	// Nothing below may run unless the data it is about to change has a
+	// verified copy.
+	if version < len(migrations) {
+		if err := backupBeforeMigration(context.Background(), version); err != nil {
+			return fmt.Errorf("backing up before migrating: %w", err)
+		}
 	}
 	for i := version; i < len(migrations); i++ {
 		if err := applyMigration(i); err != nil {

@@ -47,6 +47,9 @@ review-capacity:
   module: internal/tix/commands.go
 ticket-rules:
   module: internal/tix/rules.go
+backups:
+  owner: brian
+  module: internal/tix/backup.go
 self-update:
   owner: brian
   module: cmd/update.go

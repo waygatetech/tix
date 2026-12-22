@@ -1,0 +1,39 @@
+package cmd
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/waygatetech/tix/internal/tix"
+)
+
+var backupKeepDays int
+
+var backupCmd = &cobra.Command{
+	Use:               "backup",
+	Short:             "Write a verified snapshot of the database to ~/.backups/tix",
+	Args:              cobra.NoArgs,
+	PersistentPreRunE: initDB,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if backupKeepDays < 1 {
+			return fmt.Errorf("--keep-days must be at least 1, got %d", backupKeepDays)
+		}
+		result, err := tix.Backup(cmd.Context(), time.Duration(backupKeepDays)*24*time.Hour)
+		if result.Path != "" {
+			fmt.Printf("backed up %s to %s\n", tix.DBPath(), result.Path)
+		}
+		for _, path := range result.Pruned {
+			fmt.Printf("pruned %s\n", path)
+		}
+		if err != nil {
+			return fmt.Errorf("backing up: %w", err)
+		}
+		return nil
+	},
+}
+
+func init() {
+	backupCmd.Flags().IntVar(&backupKeepDays, "keep-days", 14, "days to keep routine snapshots; pre-migration ones are never removed")
+	rootCmd.AddCommand(backupCmd)
+}
