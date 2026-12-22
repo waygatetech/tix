@@ -275,6 +275,29 @@ A repo that already keeps its database at `.tix/tix.db` needs no config at all â
 
 Solo work needs none of this: without a config, everything stays in `~/.tix/tix.db` and is scoped by project.
 
+### Backups
+
+```sh
+tix backup                  # snapshot, then remove routine snapshots older than 14 days
+tix backup --keep-days 30
+```
+
+Snapshots are written under `~/.backups/tix/`, readable only by you. Each one is checked (it opens, passes `PRAGMA integrity_check`, and has the expected schema version) before it gets its final name.
+
+- `snapshots/` holds what `tix backup` writes. Retention applies to every database's snapshots here.
+- `pre-migration/` holds the copy `tix` takes before upgrading the schema of a database that has data. These are never removed. If the copy cannot be made or checked, the upgrade does not run and the command fails.
+
+Names look like `tix-1a2b3c4d-<UTC time>.db`, or `tix-1a2b3c4d-v<schema version>-<UTC time>.db` before a migration. `1a2b3c4d` identifies the database by a hash of its path; `tix backup` prints both the database and the snapshot it wrote. Backups stay on this machine.
+
+To restore:
+
+1. Stop everything that uses the database: running `tix` commands, `tix web`, and `tix mcp` servers.
+2. Pick the snapshot with the same hash as the database you are restoring.
+3. Move the current `tix.db` aside, along with `tix.db-wal` and `tix.db-shm` if they exist. A leftover `-wal` file would be applied on top of the restored copy.
+4. Copy the snapshot to where the database was, for example `cp ~/.backups/tix/snapshots/<name>.db ~/.tix/tix.db`.
+
+A current `tix` upgrades a restored pre-migration snapshot again the next time it opens it. To stay on the old schema, install the matching older `tix` first.
+
 ## Using tix with AI coding agents
 
 `tix` works well as a lightweight task queue for AI coding agents. Run `tix init-agent PROJECT` in a repo to add ready-to-use `tix` guidance to `AGENTS.md`/`CLAUDE.md`, or point an agent at `tix best-practices` for a terse cheat sheet it can follow (claim the next ticket, do the work, mark it done, repeat).
