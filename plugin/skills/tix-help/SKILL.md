@@ -16,7 +16,8 @@ Match the user's intent, then name the one skill or command to use.
 | Plan was wrong or rejected | `tix reject <key>-<id> --reason "..."` |
 | A done ticket turned out broken | `tix reopen <key>-<id> --reason "..."` |
 | Draft several tickets | `tix add-batch --file PATH --dry-run` |
+| Improve the skills from one ticket's history | `/tix-reflect <key>-<id>` |
 
 For the agent workflow rules, run `tix best-practices`. For the ticket template and the rules drafts are checked against, run `tix rules`.
 
-Skills in this plugin: `next-ticket`, `ticket`, `next-tickets`, `tix-help`.
+Skills in this plugin: `next-ticket`, `ticket`, `next-tickets`, `tix-help`, `tix-reflect`.
