@@ -186,8 +186,9 @@ func installBackupAgent(ctx context.Context, launchctl launchctlFunc, execPath s
 	if out, err := launchctl(ctx, "bootstrap", launchDomain(), plistPath); err != nil {
 		return "", fmt.Errorf("launchctl bootstrap: %w: %s", err, strings.TrimSpace(out))
 	}
-	// bootstrap does not reliably run the job straight away.
-	if out, err := launchctl(ctx, "kickstart", "-k", launchTarget(backupServiceLabel)); err != nil {
+	// bootstrap does not reliably run the job straight away. No -k: that would
+	// kill a run RunAtLoad had already started, possibly mid-snapshot.
+	if out, err := launchctl(ctx, "kickstart", launchTarget(backupServiceLabel)); err != nil {
 		return "", fmt.Errorf("launchctl kickstart: %w: %s", err, strings.TrimSpace(out))
 	}
 	return plistPath, nil
