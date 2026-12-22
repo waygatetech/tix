@@ -356,6 +356,12 @@ check "done closes the rejected ticket again" "$(ref "$login") done" env HOME="$
 check "reopen returns a done ticket to open" "reopened $login" "$tmp/tix" reopen "$login" --reason "broke later"
 check "reopen records its reason" '"event":"reopen","at":' "$tmp/tix" show "$login" --events --json --compact
 check "done closes the reopened ticket" "$(ref "$login") done" env HOME="$tmp/home" "$tmp/tix" done "$login"
+check "events lists a reject reason" "missed a case" "$tmp/tix" events --project acme --kind reject --since 30d
+check_absent "events --kind reject omits reopens" "broke later" "$tmp/tix" events --project acme --kind reject
+check "events --kind reopen lists reopens" "broke later" "$tmp/tix" events --project acme --kind reopen --json --compact
+check_absent "events leaves other projects out" "$(ref "$login")" "$tmp/tix" events --project zen --kind reject
+check_status "events rejects an unknown kind" 1 "$tmp/tix" events --project acme --kind rejct
+check "events names the valid kinds" "valid kinds are" "$tmp/tix" events --project acme --kind rejct
 check "note appends a handoff note" "noted $login" "$tmp/tix" note "$login" "stopped at docs; next: e2e"
 printf 'decided by brian: keep it\n' > "$tmp/note.md"
 check "note reads --body-file" "noted $login" "$tmp/tix" note "$login" --body-file "$tmp/note.md"
