@@ -198,13 +198,34 @@ func webStatusClass(status string) string {
 	return "other"
 }
 
+// webDashboardFilter reads the status filter from ?status=open,in_progress. An
+// empty value means every status. Without the parameter the page hides finished
+// work, which is its resting state, while the JSON view returns everything so a
+// script that never heard of the filter keeps getting the whole backlog.
+func webDashboardFilter(r *http.Request, hideDoneByDefault bool) tix.DashboardFilter {
+	query := r.URL.Query()
+	if !query.Has("status") {
+		if hideDoneByDefault {
+			return tix.DashboardFilter{Exclude: []string{"done"}}
+		}
+		return tix.DashboardFilter{}
+	}
+	var statuses []string
+	for status := range strings.SplitSeq(query.Get("status"), ",") {
+		if status = strings.TrimSpace(status); status != "" {
+			statuses = append(statuses, status)
+		}
+	}
+	return tix.DashboardFilter{Statuses: statuses}
+}
+
 func webHandler(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
 	}
 
-	board, err := tix.BuildDashboard()
+	board, err := tix.BuildDashboard(webDashboardFilter(r, true))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -220,7 +241,7 @@ func webHandler(w http.ResponseWriter, r *http.Request) {
 // a CLI command changed the backlog underneath an open tab, and it is the
 // obvious thing to curl if you want the whole picture in a script.
 func webAPIHandler(w http.ResponseWriter, r *http.Request) {
-	board, err := tix.BuildDashboard()
+	board, err := tix.BuildDashboard(webDashboardFilter(r, false))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

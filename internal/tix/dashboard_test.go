@@ -2,6 +2,7 @@ package tix
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -32,7 +33,7 @@ func TestBuildDashboardGroupsEveryProject(t *testing.T) {
 		t.Fatalf("Done: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -82,7 +83,7 @@ func TestBuildDashboardUsesPrefixedRefs(t *testing.T) {
 		t.Fatalf("SetPrefix: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -115,7 +116,7 @@ func TestBuildDashboardIdentifiesEpics(t *testing.T) {
 		t.Fatalf("Add child: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -140,7 +141,7 @@ func TestBuildDashboardKeepsEmptyProjects(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -177,7 +178,7 @@ func TestBuildDashboardSinksDoneTickets(t *testing.T) {
 		t.Fatalf("Done: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -188,6 +189,84 @@ func TestBuildDashboardSinksDoneTickets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(titles, []string{"still open", "also open", "finish first"}) {
 		t.Fatalf("ticket order = %v, want open tickets in priority order then the done one", titles)
+	}
+}
+
+// A status filter decides which tickets are loaded, but the counts, the status
+// choices, and the epic markers still describe the whole backlog.
+func TestBuildDashboardFilterLoadsOnlySelectedStatuses(t *testing.T) {
+	setupTestDB(t)
+	newProjects(t, "acme", "zen")
+
+	epic, err := Add("release epic", "", 1, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	child, err := Add("release child", "", 2, "acme", &epic)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	// A second open child keeps the epic open when the first one finishes.
+	if _, err := Add("release sibling", "", 2, "acme", &epic); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := Add("still open", "", 1, "acme", nil); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := Add("zen open", "", 3, "zen", nil); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := Done(child); err != nil {
+		t.Fatalf("Done: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		filter     DashboardFilter
+		wantTitles []string
+	}{
+		{name: "empty filter loads everything", filter: DashboardFilter{}, wantTitles: []string{"release epic", "release child", "release sibling", "still open", "zen open"}},
+		{name: "include one status", filter: DashboardFilter{Statuses: []string{"done"}}, wantTitles: []string{"release child"}},
+		{name: "exclude done", filter: DashboardFilter{Exclude: []string{"done"}}, wantTitles: []string{"release epic", "release sibling", "still open", "zen open"}},
+		{name: "unknown status loads nothing", filter: DashboardFilter{Statuses: []string{"bogus"}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			board, err := BuildDashboard(tc.filter)
+			if err != nil {
+				t.Fatalf("BuildDashboard: %v", err)
+			}
+
+			var titles []string
+			for _, project := range board.Projects {
+				for _, ticket := range project.Tickets {
+					titles = append(titles, ticket.Title)
+				}
+			}
+			slices.Sort(titles)
+			want := slices.Clone(tc.wantTitles)
+			slices.Sort(want)
+			if !slices.Equal(titles, want) {
+				t.Fatalf("loaded %v, want %v", titles, want)
+			}
+
+			// Whatever was loaded, the summary covers all five tickets.
+			if board.Total != 5 || board.StatusCounts["done"] != 1 || board.StatusCounts["open"] != 4 {
+				t.Errorf("Total = %d, StatusCounts = %v, want 5 tickets with 1 done", board.Total, board.StatusCounts)
+			}
+			if !slices.Equal(board.Statuses, []string{"open", "done"}) || !slices.Equal(board.Priorities, []int{1, 2, 3}) {
+				t.Errorf("Statuses = %v, Priorities = %v, want every present value", board.Statuses, board.Priorities)
+			}
+			acme := board.Projects[0]
+			if acme.Project != "acme" || acme.Total != 4 || acme.Done() != 1 || acme.Percent() != 25 {
+				t.Errorf("acme = %+v, want 4 tickets, 1 done, 25%%", acme)
+			}
+			for _, ticket := range acme.Tickets {
+				if ticket.Title == "release epic" && !ticket.IsEpic {
+					t.Error("release epic is not marked as an epic")
+				}
+			}
+		})
 	}
 }
 
@@ -205,7 +284,7 @@ func TestBuildDashboardListsPresentStatusesAndPriorities(t *testing.T) {
 		t.Fatalf("ClaimNext: %v", err)
 	}
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}
@@ -223,7 +302,7 @@ func TestBuildDashboardListsPresentStatusesAndPriorities(t *testing.T) {
 func TestBuildDashboardOnEmptyDatabase(t *testing.T) {
 	setupTestDB(t)
 
-	board, err := BuildDashboard()
+	board, err := BuildDashboard(DashboardFilter{})
 	if err != nil {
 		t.Fatalf("BuildDashboard: %v", err)
 	}

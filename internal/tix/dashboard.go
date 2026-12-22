@@ -1,6 +1,9 @@
 package tix
 
-import "sort"
+import (
+	"fmt"
+	"sort"
+)
 
 // One database holds every project, so a single view can show the whole backlog
 // at once — the thing a tracker that lives inside one repository structurally
@@ -82,10 +85,86 @@ func (p DashboardProject) Percent() int {
 	return p.Done() * 100 / p.Total
 }
 
-// BuildDashboard reads every project and ticket and groups them. Projects come
-// from the table rather than from the tickets, so a project created ahead of its
-// first ticket still shows up — an empty repo is information too.
-func BuildDashboard() (Dashboard, error) {
+// DashboardFilter selects which tickets BuildDashboard loads. Counts, Statuses
+// and Priorities always cover every ticket, so a filtered view still shows the
+// whole shape of the backlog and offers every status as a choice.
+type DashboardFilter struct {
+	// Statuses loads only tickets with one of these statuses. Empty loads all.
+	Statuses []string
+	// Exclude skips tickets with one of these statuses.
+	Exclude []string
+}
+
+// dashboardSummary is what a dashboard needs to know about the tickets it does
+// not load: how many there are per project and status, which priorities exist,
+// and which tickets have children.
+type dashboardSummary struct {
+	counts     []projectStatusCount
+	priorities map[int]bool
+	parentIDs  map[string]bool
+}
+
+type projectStatusCount struct {
+	project string
+	status  string
+	count   int
+}
+
+// readDashboardSummary aggregates in SQL, so its cost does not grow with the
+// number of tickets that are filtered out.
+func readDashboardSummary() (dashboardSummary, error) {
+	summary := dashboardSummary{priorities: map[int]bool{}, parentIDs: map[string]bool{}}
+
+	rows, err := db.Query(`SELECT project, status, priority, COUNT(*) FROM tickets GROUP BY project, status, priority`)
+	if err != nil {
+		return summary, fmt.Errorf("counting tickets: %w", err)
+	}
+	defer rows.Close()
+	byKey := map[[2]string]int{}
+	var order [][2]string
+	for rows.Next() {
+		var project, status string
+		var priority, count int
+		if err := rows.Scan(&project, &status, &priority, &count); err != nil {
+			return summary, fmt.Errorf("scanning ticket counts: %w", err)
+		}
+		key := [2]string{project, status}
+		if _, seen := byKey[key]; !seen {
+			order = append(order, key)
+		}
+		byKey[key] += count
+		summary.priorities[priority] = true
+	}
+	if err := rows.Err(); err != nil {
+		return summary, fmt.Errorf("counting tickets: %w", err)
+	}
+	for _, key := range order {
+		summary.counts = append(summary.counts, projectStatusCount{key[0], key[1], byKey[key]})
+	}
+
+	parents, err := db.Query(`SELECT DISTINCT parent_id FROM tickets WHERE parent_id IS NOT NULL`)
+	if err != nil {
+		return summary, fmt.Errorf("finding epics: %w", err)
+	}
+	defer parents.Close()
+	for parents.Next() {
+		var id string
+		if err := parents.Scan(&id); err != nil {
+			return summary, fmt.Errorf("scanning epic ids: %w", err)
+		}
+		summary.parentIDs[id] = true
+	}
+	if err := parents.Err(); err != nil {
+		return summary, fmt.Errorf("finding epics: %w", err)
+	}
+	return summary, nil
+}
+
+// BuildDashboard groups every project's backlog. Projects come from the table
+// rather than from the tickets, so a project created ahead of its first ticket
+// still shows up — an empty repo is information too. Only tickets that match
+// filter are read in full; the rest are counted.
+func BuildDashboard(filter DashboardFilter) (Dashboard, error) {
 	projects, err := ListProjects()
 	if err != nil {
 		return Dashboard{}, err
@@ -98,7 +177,11 @@ func BuildDashboard() (Dashboard, error) {
 	if err != nil {
 		return Dashboard{}, err
 	}
-	tickets, err := AllTickets()
+	summary, err := readDashboardSummary()
+	if err != nil {
+		return Dashboard{}, err
+	}
+	tickets, err := TicketsByStatus(filter.Statuses, filter.Exclude)
 	if err != nil {
 		return Dashboard{}, err
 	}
@@ -117,43 +200,40 @@ func BuildDashboard() (Dashboard, error) {
 			StatusCounts: map[string]int{},
 		})
 	}
-
-	statuses := map[string]bool{}
-	priorities := map[int]bool{}
-	parentIDs := map[string]bool{}
-	for _, ticket := range tickets {
-		if ticket.ParentID != nil {
-			parentIDs[*ticket.ParentID] = true
-		}
-	}
-	for _, ticket := range tickets {
-		index, ok := indexes[ticket.Project]
+	// A ticket whose project predates the projects table has nowhere else to
+	// go, and dropping it would understate the backlog.
+	projectIndex := func(name string) int {
+		index, ok := indexes[name]
 		if !ok {
-			// A ticket whose project predates the projects table has nowhere
-			// else to go, and dropping it would understate the backlog.
 			index = len(board.Projects)
-			indexes[ticket.Project] = index
+			indexes[name] = index
 			board.Projects = append(board.Projects, DashboardProject{
-				Project:      ticket.Project,
-				Key:          prefixes[ticket.Project],
+				Project:      name,
+				Key:          prefixes[name],
 				StatusCounts: map[string]int{},
 			})
 		}
+		return index
+	}
 
-		project := &board.Projects[index]
+	statuses := map[string]bool{}
+	for _, c := range summary.counts {
+		project := &board.Projects[projectIndex(c.project)]
+		project.StatusCounts[c.status] += c.count
+		project.Total += c.count
+		board.StatusCounts[c.status] += c.count
+		board.Total += c.count
+		statuses[c.status] = true
+	}
+	for _, ticket := range tickets {
+		project := &board.Projects[projectIndex(ticket.Project)]
 		project.Tickets = append(project.Tickets, DashboardTicket{
 			Ticket: ticket,
 			Ref:    FormatID(prefixes[ticket.Project], ticket.ID, shorts),
-			IsEpic: parentIDs[ticket.ID],
+			IsEpic: summary.parentIDs[ticket.ID],
 		})
-		project.StatusCounts[ticket.Status]++
-		project.Total++
-
-		board.StatusCounts[ticket.Status]++
-		board.Total++
-		statuses[ticket.Status] = true
-		priorities[ticket.Priority] = true
 	}
+	priorities := summary.priorities
 
 	// Keep each epic's descendants directly beneath it. Finished siblings sink
 	// below live siblings, preserving the old dashboard behavior within the

@@ -1310,6 +1310,31 @@ func AllTickets() ([]Ticket, error) {
 	return queryTickets(`SELECT ` + ticketColumns + ` FROM tickets ORDER BY project ASC, priority ASC, order_rank ASC`)
 }
 
+// TicketsByStatus reads every project's tickets whose status is in include and
+// not in exclude. An empty include matches every status. The filter runs in
+// SQL, so tickets that are filtered out are never read.
+func TicketsByStatus(include, exclude []string) ([]Ticket, error) {
+	var where []string
+	var args []any
+	for _, filter := range []struct {
+		op       string
+		statuses []string
+	}{{"IN", include}, {"NOT IN", exclude}} {
+		if len(filter.statuses) == 0 {
+			continue
+		}
+		where = append(where, `status `+filter.op+` (`+strings.TrimSuffix(strings.Repeat("?,", len(filter.statuses)), ",")+`)`)
+		for _, status := range filter.statuses {
+			args = append(args, status)
+		}
+	}
+	query := `SELECT ` + ticketColumns + ` FROM tickets`
+	if len(where) > 0 {
+		query += ` WHERE ` + strings.Join(where, ` AND `)
+	}
+	return queryTickets(query+` ORDER BY project ASC, priority ASC, order_rank ASC`, args...)
+}
+
 // Projects summarizes every project in the table, including one whose tickets
 // are all gone or that was created before its first ticket.
 func Projects() ([]ProjectSummary, error) {

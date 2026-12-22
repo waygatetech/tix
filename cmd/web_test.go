@@ -212,6 +212,59 @@ func TestWebAPIHandlerOutputChangesWithTheBacklog(t *testing.T) {
 	}
 }
 
+// The page asks the server for the statuses it shows rather than loading every
+// ticket and hiding some, so a filtered-out ticket must not reach the response.
+func TestWebStatusFilterLimitsTheTicketsSent(t *testing.T) {
+	setupWebDB(t)
+	if _, err := tix.CreateProject(tix.Project{Name: "acme"}); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	if _, err := tix.Add("open work", "", 2, "acme", nil); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	finished, err := tix.Add("finished work", "", 2, "acme", nil)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if err := tix.Done(finished); err != nil {
+		t.Fatalf("Done: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		target  string
+		want    []string
+		absent  []string
+	}{
+		{name: "page hides done by default", handler: webHandler, target: "/", want: []string{"open work"}, absent: []string{"finished work"}},
+		{name: "page loads a selected status", handler: webHandler, target: "/?status=done", want: []string{"finished work"}, absent: []string{"open work"}},
+		{name: "page loads several statuses", handler: webHandler, target: "/?status=open,done", want: []string{"open work", "finished work"}},
+		{name: "empty status loads everything", handler: webHandler, target: "/?status=", want: []string{"open work", "finished work"}},
+		{name: "api returns everything by default", handler: webAPIHandler, target: "/api/dashboard", want: []string{"open work", "finished work"}},
+		{name: "api honors status", handler: webAPIHandler, target: "/api/dashboard?status=open", want: []string{"open work"}, absent: []string{"finished work"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := get(t, tc.handler, tc.target)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", recorder.Code)
+			}
+			body := recorder.Body.String()
+			for _, want := range tc.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("response lacks %q", want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(body, absent) {
+					t.Errorf("response contains %q, which the status filter should have left out", absent)
+				}
+			}
+		})
+	}
+}
+
 func TestWebLabelAndStatusClass(t *testing.T) {
 	if got := webLabel("in_progress"); got != "in progress" {
 		t.Fatalf("webLabel(in_progress) = %q, want %q", got, "in progress")

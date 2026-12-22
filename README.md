@@ -228,6 +228,8 @@ The same view is available as JSON at `/api/dashboard`:
 curl -s localhost:7433/api/dashboard | jq '.status_counts'
 ```
 
+Both the page and the JSON accept `?status=open,in_progress`, and the server then reads only tickets with those statuses. Counts and the list of statuses still cover every ticket. Without the parameter the page loads everything except `done`, and the JSON loads everything. `?status=` with no value loads every status. Toggling a status in the page reloads it with the new selection.
+
 The server binds to `localhost` and never writes: it is a window onto your own database, not a shared tracker, so there is nothing to authenticate. Filing and closing tickets stays in the CLI.
 
 ### JSON output
