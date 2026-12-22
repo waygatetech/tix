@@ -24,4 +24,4 @@ Markdown only, about 190 lines (agent ~60, skill ~70, README ~10, fixture and
 expected report ~50). The agent is read-only (Read, Grep, Glob), model haiku,
 report-only, with the Go keep-list. The skill is typed-only, defaults to
 `git diff <default-branch>...HEAD`, spawns the agent, deletes accepted
-findings, reports open ones. Fixture lives in `plugin/skills/no-comments/fixtures/`.
+findings, reports open ones. Fixture lives in `plugin/skills/no-comments/testdata/` (testdata keeps it out of `go build ./...`).

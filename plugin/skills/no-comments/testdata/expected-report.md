@@ -1,19 +1,19 @@
 Expected `comment-reviewer` report for `sample.go`.
 
 ```
-sample.go:6  narration
+sample.go:5  narration
   comment: // start with zero
   action: delete
 
-sample.go:9  narration
+sample.go:8  narration
   comment: // loop over values
   action: delete
 
-sample.go:14  banner
+sample.go:13  banner
   comment: // ---------- helpers ----------
   action: delete
 
-sample.go:16-17  commented-out
+sample.go:15-16  commented-out
   comment: // total = total * 2 ... // log.Println(total)
   action: delete
 
