@@ -28,4 +28,7 @@ claude --plugin-dir ./plugin
 ## Contents
 
 - `/next-ticket` skill: claims the next tix ticket, writes a scoped plan, implements it in a worktree, and finishes it.
+- `/ticket` skill: claims a specific ticket by ID, then runs the `next-ticket` workflow on it.
+- `/next-tickets` skill: runs a parallel wave of up to 4 tickets with one combined review gate.
+- `/tix-help` skill: a short router from intent (next ticket, a specific ticket, a parallel wave, stuck or reopened work) to the right skill or `tix` command.
 - `scout` agent: a read-only agent that locates the code needed to answer one narrow repository question.
