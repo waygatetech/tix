@@ -1,0 +1,31 @@
+# tix-workflow
+
+A Claude Code plugin that packages the tix ticket workflow. It needs the `tix` CLI on your PATH.
+
+## Install
+
+From a local checkout of this repo, load the plugin from disk:
+
+```
+claude --plugin-dir ./plugin
+```
+
+`claude plugin install` only installs from a marketplace, and this plugin is not published to one yet.
+
+## Update
+
+Pull the repo and start a new session with the same `--plugin-dir`:
+
+```
+git pull
+claude --plugin-dir ./plugin
+```
+
+## Options
+
+- `ticketModel` (default `sonnet`): the model the `next-ticket` skill runs on. Choices are `sonnet`, `opus`, and `haiku`. Change it with `claude plugin configure tix-workflow`. Option substitution in the skill's `model:` line is unverified in a live session.
+
+## Contents
+
+- `/next-ticket` skill: claims the next tix ticket, writes a scoped plan, implements it in a worktree, and finishes it.
+- `scout` agent: a read-only agent that locates the code needed to answer one narrow repository question.

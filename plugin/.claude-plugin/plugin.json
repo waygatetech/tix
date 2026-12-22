@@ -1,0 +1,22 @@
+{
+  "name": "tix-workflow",
+  "version": "0.1.0",
+  "description": "The tix ticket workflow for Claude Code: claim the next ticket, plan it, implement it in a worktree, and finish it. Includes the next-ticket skill and the scout agent.",
+  "author": {
+    "name": "Brian Seitel"
+  },
+  "license": "Apache-2.0",
+  "userConfig": {
+    "ticketModel": {
+      "type": "string",
+      "title": "Ticket model",
+      "description": "Model the next-ticket skill runs on.",
+      "default": "sonnet",
+      "options": [
+        "sonnet",
+        "opus",
+        "haiku"
+      ]
+    }
+  }
+}
