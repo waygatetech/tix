@@ -31,4 +31,6 @@ claude --plugin-dir ./plugin
 - `/ticket` skill: claims a specific ticket by ID, then runs the `next-ticket` workflow on it.
 - `/next-tickets` skill: runs a parallel wave of up to 4 tickets with one combined review gate.
 - `/tix-help` skill: a short router from intent (next ticket, a specific ticket, a parallel wave, stuck or reopened work) to the right skill or `tix` command.
+- `/no-comments` skill: typed-only. Removes narration, banners, commented-out code, and workaround sermons from Go comments in the diff against the default branch, or in the files you name. Nothing in `next-ticket` runs it.
+- `comment-reviewer` agent: a read-only agent that reports Go comments to remove, keeping godoc, `//go:` directives, build tags, license headers, and reasoned `//nolint`. Used by `/no-comments`.
 - `scout` agent: a read-only agent that locates the code needed to answer one narrow repository question.
