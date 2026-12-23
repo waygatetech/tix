@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -40,7 +41,7 @@ output names the failing stage.`,
 		// A working directory tix cannot name just means no worktree override.
 		cwd, _ := os.Getwd()
 		if err := tix.RunDone(cmd.Context(), id, cwd); err != nil {
-			return fmt.Errorf("done failed: %w", err)
+			return reviewExit(fmt.Errorf("done failed: %w", err))
 		}
 		prefix, err := tix.PrefixFor(ticket.Project)
 		if err != nil {
@@ -53,6 +54,14 @@ output names the failing stage.`,
 		fmt.Printf("%s done %s\n", tix.FormatID(prefix, id, shorts), ticketContext(ticket))
 		return nil
 	},
+}
+
+// reviewExit gives an error caused by a plan awaiting review its own exit code.
+func reviewExit(err error) error {
+	if errors.Is(err, tix.ErrAwaitingReview) {
+		return exitError{code: exitAwaitingReview, err: err}
+	}
+	return err
 }
 
 func init() {

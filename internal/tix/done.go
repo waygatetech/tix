@@ -64,10 +64,14 @@ func headCommit(ctx context.Context, repo string) *doneCommit {
 // for cwd when the caller's directory says nothing about the ticket. A failing
 // hook records a failed done_attempt and leaves the ticket open; a passing one,
 // or no hook, records a pass and closes it, with that checkout's HEAD on the
-// done event.
+// done event. With or without a hook, a plan that is awaiting review or has
+// changed on disk leaves the ticket open.
 func RunDone(ctx context.Context, id string, cwd string) error {
 	ticket, err := Show(id)
 	if err != nil {
+		return err
+	}
+	if err := requireReviewedPlan(ctx, id); err != nil {
 		return err
 	}
 	hook, err := hookPath(ticket.Project, "done-hook")
@@ -108,6 +112,10 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	}
 	attempt.Output = hookOutput(out)
 	if runErr == nil {
+		// The hook can run for minutes, long enough for the plan to change.
+		if err := requireReviewedPlan(ctx, id); err != nil {
+			return err
+		}
 		commit := headCommit(ctx, repo)
 		return closeTicket(id, &attempt, commit, doneLines(ctx, mainRepo, repo, commit))
 	}
@@ -117,6 +125,19 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 		return err
 	}
 	return fmt.Errorf("done hook %s failed at %s: %w\n%s", hook, attempt.Stage, runErr, out)
+}
+
+// requireReviewedPlan fails when the ticket's plan changed on disk or still
+// awaits review. A ticket without a plan passes.
+func requireReviewedPlan(ctx context.Context, id string) error {
+	plan, err := verifyPlan(ctx, id)
+	if err != nil {
+		return err
+	}
+	if plan != nil && plan.Review != nil && plan.Review.State == ReviewAwaiting {
+		return fmt.Errorf("%w: run tix approve after a human rules", ErrAwaitingReview)
+	}
+	return nil
 }
 
 // hookOutput keeps JSON stdout as JSON so tix stats can query it, and anything

@@ -662,6 +662,12 @@ check "approve records the actor" "approved plan" env HOME="$tmp/plan-home" "$tm
 check "approve event carries the actor" '"actor":"e2e-agent"' "$tmp/tix" show "$sp_id" --events --json --compact
 echo "more" >>"$sbx_repo/plans/$sp_ref.md"
 check_status "re-planning a changed plan file awaits review" 3 env HOME="$tmp/plan-home" "$tmp/tix" plan "$sp_id"
+check_status "done exits 3 for a plan awaiting review" 3 env HOME="$tmp/plan-home" "$tmp/tix" done "$sp_id"
+"$tmp/tix" approve "$sp_id" >/dev/null
+echo "unplanned" >>"$sbx_repo/plans/$sp_ref.md"
+check_status "check exits 3 for a plan changed since approval" 3 env HOME="$tmp/plan-home" "$tmp/tix" check "$sp_id"
+check "a changed plan returns to review" '"state":"awaiting_review"' "$tmp/tix" show "$sp_id" --json --compact
+check_status "done exits 3 for a plan changed since approval" 3 env HOME="$tmp/plan-home" "$tmp/tix" done "$sp_id"
 
 # add --dry-run runs every add check and writes nothing; --json prints the ticket
 "$tmp/tix" projects add dryrun >/dev/null
