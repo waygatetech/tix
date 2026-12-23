@@ -3,6 +3,7 @@ package tix
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -209,6 +210,150 @@ func TestRunDoneFromCwdWorktree(t *testing.T) {
 			}
 			if done.Branch != want {
 				t.Fatalf("done event branch = %q, want %q", done.Branch, want)
+			}
+		})
+	}
+}
+
+// writeHook installs an executable hook script in repo's .tix directory.
+func writeHook(t *testing.T, repo, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, ".tix", name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireOpen(t *testing.T, id string) {
+	t.Helper()
+	ticket, err := Show(id)
+	if err != nil {
+		t.Fatalf("Show: %v", err)
+	}
+	if ticket.Status == "done" {
+		t.Fatal("ticket closed, want it left open")
+	}
+}
+
+func TestUnapprovedPlanCannotClose(t *testing.T) {
+	edit := func(t *testing.T, id, path, content string) {
+		if err := os.WriteFile(path, []byte(content+"more\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		name     string
+		doneHook bool
+		change   func(t *testing.T, id, path, content string)
+		check    bool // Check must fail too
+	}{
+		{"edited plan, no done hook", false, edit, true},
+		{"edited plan, passing done hook", true, edit, true},
+		{"edited ticket body", false, func(t *testing.T, id, _, _ string) {
+			if _, err := db.Exec(`UPDATE tickets SET body = 'other' WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"approval without a hash", false, func(t *testing.T, id, _, _ string) {
+			if _, err := db.Exec(`UPDATE tickets SET plan = json_remove(plan, '$.review.hash') WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		{"awaiting review and unchanged, no done hook", false, func(t *testing.T, id, _, _ string) {
+			if _, err := db.Exec(`UPDATE tickets SET plan = json_set(plan, '$.review.state', ?) WHERE id = ?`, ReviewAwaiting, id); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		{"awaiting review and unchanged, passing done hook", true, func(t *testing.T, id, _, _ string) {
+			if _, err := db.Exec(`UPDATE tickets SET plan = json_set(plan, '$.review.state', ?) WHERE id = ?`, ReviewAwaiting, id); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, _, path, content := approvedPlan(t)
+			if tt.doneHook {
+				writeHook(t, filepath.Dir(filepath.Dir(path)), "done-hook", "exit 0")
+			}
+			tt.change(t, id, path, content)
+
+			if tt.check {
+				if _, err := Check(context.Background(), id, "main"); !errors.Is(err, ErrAwaitingReview) {
+					t.Fatalf("Check err = %v, want ErrAwaitingReview", err)
+				}
+			}
+			if err := RunDone(context.Background(), id, ""); !errors.Is(err, ErrAwaitingReview) {
+				t.Fatalf("RunDone err = %v, want ErrAwaitingReview", err)
+			}
+			if got := reviewState(t, id); got != ReviewAwaiting {
+				t.Errorf("state = %q, want %q", got, ReviewAwaiting)
+			}
+			requireOpen(t, id)
+		})
+	}
+}
+
+func TestPlanEditedDuringDoneHook(t *testing.T) {
+	id, _, path, _ := approvedPlan(t)
+	writeHook(t, filepath.Dir(filepath.Dir(path)), "done-hook", "echo more >> '"+path+"'")
+
+	if err := RunDone(context.Background(), id, ""); !errors.Is(err, ErrAwaitingReview) {
+		t.Fatalf("RunDone err = %v, want ErrAwaitingReview", err)
+	}
+	requireOpen(t, id)
+}
+
+func TestMissingPlanFileFails(t *testing.T) {
+	id, _, path, _ := approvedPlan(t)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Check(context.Background(), id, "main"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Check err = %v, want a missing file", err)
+	}
+	if err := RunDone(context.Background(), id, ""); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("RunDone err = %v, want a missing file", err)
+	}
+	requireOpen(t, id)
+}
+
+func TestRunDoneRetiersChangedTierZeroPlan(t *testing.T) {
+	tests := []struct {
+		name     string
+		hook     string // plan hook at done time; "" removes it
+		wantDone bool
+		wantWait bool // the error is ErrAwaitingReview
+	}{
+		{"still tier 0 closes", `echo '{"tier":0}'`, true, false},
+		{"raised to tier 1 waits", `echo '{"tier":1}'`, false, true},
+		{"failing hook stays open", `exit 1`, false, false},
+		{"missing hook stays open", "", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, _, path, content := approvedPlan(t)
+			repo := filepath.Dir(filepath.Dir(path))
+			writeHook(t, repo, "plan-hook", `echo '{"tier":0}'`)
+			if _, err := IndexPlan(context.Background(), id, path); err != nil {
+				t.Fatalf("IndexPlan: %v", err)
+			}
+			if err := os.WriteFile(path, []byte(content+"more\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if tt.hook == "" {
+				if err := os.Remove(filepath.Join(repo, ".tix", "plan-hook")); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeHook(t, repo, "plan-hook", tt.hook)
+			}
+
+			err := RunDone(context.Background(), id, "")
+			if (err == nil) != tt.wantDone || errors.Is(err, ErrAwaitingReview) != tt.wantWait {
+				t.Fatalf("RunDone err = %v, want done %v, awaiting %v", err, tt.wantDone, tt.wantWait)
+			}
+			if !tt.wantDone {
+				requireOpen(t, id)
 			}
 		})
 	}

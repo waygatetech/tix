@@ -75,6 +75,9 @@ const (
 	ReviewApproved = "approved"
 )
 
+// ErrAwaitingReview reports a plan a human must rule on before work can pass.
+var ErrAwaitingReview = errors.New("plan awaits review")
+
 // Review is the tier a plan hook assigned and whether a human has ruled on it.
 // Tier policy belongs to the hook; tix only records it and blocks on tier 1+.
 type Review struct {
@@ -84,8 +87,11 @@ type Review struct {
 	// InheritedFrom is the epic whose approval a tier 0 plan rides on, so
 	// stats can tell skipped reviews from plans that never needed one.
 	InheritedFrom string `json:"inherited_from,omitempty"`
-	// Hash is the approvalHash of what was indexed, so an approval holds only
-	// for that content. Plans indexed before approvals were hashed have none.
+	// Hooked records that a plan hook assigned the tier, so a changed plan is
+	// not re-tiered without one.
+	Hooked bool `json:"hooked,omitempty"`
+	// Hash is the approvalHash of what was indexed, so a ruling holds only for
+	// that content. Plans indexed before content was hashed have none.
 	Hash string `json:"hash,omitempty"`
 	// ApprovedBy is the OS user that ran tix approve. Actor is whatever the
 	// caller reported about itself and is not verified.
@@ -266,10 +272,10 @@ func runPlanHook(ctx context.Context, hook string, plan Plan, epic *Plan) (Revie
 // is unchanged and the tier does not rise; anything else at tier 1+ waits for a
 // human.
 func nextReview(prev *Review, got Review, hash string) *Review {
+	got.Hash = hash
 	if got.Tier == 0 {
 		return &got
 	}
-	got.Hash = hash
 	got.State = ReviewAwaiting
 	if prev != nil && prev.State == ReviewApproved && prev.Hash == hash && got.Tier <= prev.Tier {
 		got.State = ReviewApproved
@@ -362,6 +368,63 @@ func revokeApproval(tx *sql.Tx, id string) error {
 	return recordEvent(tx, id, "plan", plan.Review)
 }
 
+// verifyPlan rehashes the plan file on disk and the ticket against what was
+// indexed, and returns the plan as it now stands, or nil for a ticket without
+// one. A changed tier 0 plan is indexed again so the plan hook can re-tier it;
+// any other changed plan loses its approval.
+func verifyPlan(ctx context.Context, id string) (*Plan, error) {
+	plan, err := planFor(id)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(plan.Path)
+	if err != nil {
+		return nil, fmt.Errorf("reading plan (run tix plan --file if it moved): %w", err)
+	}
+	hash, err := approvalHash(db, id, data)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Review != nil && plan.Review.Hash == hash {
+		return plan, nil
+	}
+	if plan.Review != nil && plan.Review.Tier > 0 {
+		tx, err := db.Begin()
+		if err != nil {
+			return nil, fmt.Errorf("beginning revoke transaction: %w", err)
+		}
+		defer tx.Rollback()
+		if err := revokeApproval(tx, id); err != nil {
+			return nil, fmt.Errorf("revoking approval of %s: %w", id, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("committing revoked approval: %w", err)
+		}
+		return nil, fmt.Errorf("%w: %s or its ticket changed since it was indexed; run tix plan --file on it and get it approved", ErrAwaitingReview, plan.Path)
+	}
+	if plan.Review != nil && plan.Review.Hooked {
+		ticket, err := Show(id)
+		if err != nil {
+			return nil, err
+		}
+		hook, err := planHookPath(ticket.Project)
+		if err != nil {
+			return nil, err
+		}
+		if hook == "" {
+			return nil, fmt.Errorf("plan %s changed and the plan hook that tiered it is missing; restore the hook", plan.Path)
+		}
+	}
+	indexed, err := IndexPlan(ctx, id, plan.Path)
+	if err != nil {
+		return nil, fmt.Errorf("re-evaluating changed plan: %w", err)
+	}
+	if indexed.Review.State == ReviewAwaiting {
+		return nil, fmt.Errorf("%w: changed plan %s is now tier %d", ErrAwaitingReview, plan.Path, indexed.Review.Tier)
+	}
+	return &indexed, nil
+}
+
 // IndexPlan parses the plan at path (or the default path when empty), runs the
 // project's plan hook on it, and replaces the ticket's cached plan. The
 // returned plan's Review is awaiting_review when a human must rule first.
@@ -423,6 +486,7 @@ func IndexPlan(ctx context.Context, id string, path string) (Plan, error) {
 		if got, err = runPlanHook(ctx, hook, plan, epic); err != nil {
 			return Plan{}, err
 		}
+		got.Hooked = true
 	}
 	if got.Tier == 0 && epic != nil {
 		got.InheritedFrom = plan.Epic

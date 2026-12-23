@@ -40,7 +40,7 @@ output names the failing stage.`,
 		// A working directory tix cannot name just means no worktree override.
 		cwd, _ := os.Getwd()
 		if err := tix.RunDone(cmd.Context(), id, cwd); err != nil {
-			return fmt.Errorf("done failed: %w", err)
+			return reviewExit(fmt.Errorf("done failed: %w", err))
 		}
 		prefix, err := tix.PrefixFor(ticket.Project)
 		if err != nil {

@@ -37,13 +37,14 @@ func (r CheckResult) OK() bool {
 }
 
 // Check compares the files changed since the merge base with base (committed,
-// uncommitted, and untracked) to the ticket's indexed plan.
+// uncommitted, and untracked) to the ticket's indexed plan. It fails when the
+// plan changed on disk since it was indexed.
 func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 	ticket, err := Show(id)
 	if err != nil {
 		return CheckResult{}, err
 	}
-	plan, err := planFor(id)
+	plan, err := verifyPlan(ctx, id)
 	if err != nil {
 		return CheckResult{}, err
 	}

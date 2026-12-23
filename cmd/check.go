@@ -41,7 +41,7 @@ Exits non-zero listing each violation. Meant to run from the done hook.`,
 		}
 		result, err := tix.Check(cmd.Context(), id, checkBase)
 		if err != nil {
-			return err
+			return reviewExit(err)
 		}
 		if jsonOutput {
 			if err := printJSON(result, compactOutput, fieldsOutput); err != nil {
