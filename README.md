@@ -29,7 +29,7 @@ Binaries are published for macOS, Linux, and Windows (amd64 and arm64).
 
 ### With Go
 
-Requires [Go](https://go.dev/dl/) 1.25+.
+Requires [Go](https://go.dev/dl/) 1.27.5+.
 
 ```sh
 go install github.com/waygatetech/tix@latest
@@ -123,10 +123,18 @@ Priorities sort ascending, so `P0` appears before `P2`. Tickets with the same pr
 
 Set the secret up once. Use a long random passphrase, such as six or more random words: the hash file is readable by everyone, so a guessable secret can be found offline. These commands work in bash and zsh, and keep the secret out of your shell history:
 
+First run this line on its own, type the passphrase, and press Return:
+
+```sh
+read -rs SECRET
+```
+
+Then store its hash:
+
 ```sh
 sudo mkdir -p /etc/tix
-read -rs SECRET   # type the passphrase, then press Return
 printf %s "$SECRET" | shasum -a 256 | sudo tee /etc/tix/override.sha256
+sudo chmod 755 /etc/tix
 sudo chmod 644 /etc/tix/override.sha256
 unset SECRET
 ```
