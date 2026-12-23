@@ -62,6 +62,48 @@ func ticketChanges(ctx context.Context, dir, claimed, prefix string, ticket Tick
 	return changes, nil
 }
 
+// checkoutChanges is ticketChanges over every checkout that may hold the
+// ticket's work: its own worktree, or the main checkout when it has none, and
+// also repo, where it is being closed from, unless that is another ticket's
+// worktree. Where the caller stands never hides the ticket's own checkout.
+func checkoutChanges(ctx context.Context, mainRepo, repo, claimed, prefix string, ticket Ticket) ([]string, error) {
+	legacy, err := legacyNumber(ticket.ID)
+	if err != nil {
+		return nil, err
+	}
+	own := ticketDir(ctx, mainRepo, prefix, ticket.ID, legacy)
+	dirs := []string{own}
+	if repo != own && !inTicketWorktrees(mainRepo, repo, prefix) {
+		dirs = append(dirs, repo)
+	}
+	var changes []string
+	for _, dir := range dirs {
+		found, err := ticketChanges(ctx, dir, claimed, prefix, ticket)
+		if err != nil {
+			return nil, err
+		}
+		for _, change := range found {
+			if !slices.Contains(changes, change) {
+				changes = append(changes, change)
+			}
+		}
+	}
+	return changes, nil
+}
+
+// inTicketWorktrees reports whether dir is some ticket's .worktrees/<key>-<id>.
+func inTicketWorktrees(mainRepo, dir, prefix string) bool {
+	parent, err := os.Stat(filepath.Dir(dir))
+	if err != nil {
+		return false
+	}
+	worktrees, err := os.Stat(filepath.Join(mainRepo, worktreesDir))
+	if err != nil {
+		return false
+	}
+	return os.SameFile(parent, worktrees) && strings.HasPrefix(filepath.Base(dir), prefix+"-")
+}
+
 // ignoredChanges is the globs whose files never count as a ticket's change.
 // Unlike check, nothing is exempt unless the repo's check-exempt file says so.
 func ignoredChanges(dir string, ticket Ticket) ([]string, error) {

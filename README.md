@@ -101,7 +101,7 @@ tix stale --project acme
 - `tix bump [id] [priority] [--project NAME]` — change a ticket's priority.
 - `tix edit [id] [--depends-on ID] [--no-dependencies] ...` — edit a ticket. `--depends-on` replaces the ticket's dependency set; repeat or comma-separate it for multiple dependencies.
 - `tix done [id] [--project NAME]` — mark a ticket done. In a git-backed project, a ticket that changed anything since claim needs an indexed plan. `tix edit --status done` is refused.
-- `tix close ID --no-change [--project NAME]` — close a ticket that needed no change, such as a decision. It refuses if the ticket has commits, or uncommitted or untracked files, since claim. Other tickets' merges don't count, and no hook runs.
+- `tix close ID --no-change [--project NAME]` — close a ticket that needed no change, such as a decision. It refuses if the ticket has commits, or uncommitted or untracked files, since claim. Other tickets' merge commits don't count, but work fast-forwarded, squashed or rebased onto the default branch does. A plan awaiting review also refuses it, and no hook runs.
 - `tix projects set-gates NAME required|optional` — with `required`, `done` fails while the project has no `plan-hook` or no `done-hook`. The default is `optional`.
 - `tix rm [id] --project NAME` — remove a ticket from a project.
 - `tix prefix [project] [prefix]` — show ticket ID prefixes, or pin one for a project.

@@ -360,6 +360,32 @@ func TestRunDoneRetiersChangedTierZeroPlan(t *testing.T) {
 	}
 }
 
+func TestClosingFromElsewhereSeesOwnWorktree(t *testing.T) {
+	tests := []struct {
+		name  string
+		close func(context.Context, string, string) error
+		from  string // worktree the ticket is closed from
+	}{
+		{"done from another ticket's worktree", RunDone, filepath.Join(worktreesDir, "ap-0000")},
+		{"close from another ticket's worktree", CloseNoChange, filepath.Join(worktreesDir, "ap-0000")},
+		{"close from an unrelated worktree", CloseNoChange, "elsewhere"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, ref, repo, run := changeRepo(t)
+			own := addWorktree(run, repo, ref)
+			writeFile(t, filepath.Join(own, "mine.txt"), "uncommitted\n")
+			from := filepath.Join(repo, tt.from)
+			run(repo, "worktree", "add", "-q", from, "-b", "other")
+
+			err := tt.close(context.Background(), id, from)
+			if err == nil || !strings.Contains(err.Error(), "mine.txt") {
+				t.Fatalf("err = %v, want it to list mine.txt", err)
+			}
+		})
+	}
+}
+
 func TestOwnWorkStillCounts(t *testing.T) {
 	tests := []struct {
 		name   string

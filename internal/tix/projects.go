@@ -298,8 +298,16 @@ func SetGatesRequired(name string, required bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := db.Exec(`UPDATE projects SET gates_required = ? WHERE name = ?`, required, resolved); err != nil {
+	res, err := db.Exec(`UPDATE projects SET gates_required = ? WHERE name = ?`, required, resolved)
+	if err != nil {
 		return "", fmt.Errorf("setting gates of project %s: %w", resolved, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return "", fmt.Errorf("setting gates of project %s: %w", resolved, err)
+	}
+	if n == 0 {
+		return "", fmt.Errorf("project %s has no record to set gates on; create it with tix projects add %s", resolved, resolved)
 	}
 	return resolved, nil
 }

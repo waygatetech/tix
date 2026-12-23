@@ -94,7 +94,7 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	if err := requireHooks(ticket, prefix); err != nil {
 		return err
 	}
-	if err := requirePlanForChanges(ctx, ticket, repo, claimed, prefix); err != nil {
+	if err := requirePlanForChanges(ctx, ticket, mainRepo, repo, claimed, prefix); err != nil {
 		return err
 	}
 	attempt := doneAttempt{Result: "pass"}
@@ -117,7 +117,7 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 		if err := requireReviewedPlan(ctx, id); err != nil {
 			return err
 		}
-		if err := requirePlanForChanges(ctx, ticket, repo, claimed, prefix); err != nil {
+		if err := requirePlanForChanges(ctx, ticket, mainRepo, repo, claimed, prefix); err != nil {
 			return err
 		}
 		commit := headCommit(ctx, repo)
@@ -138,7 +138,7 @@ func CloseNoChange(ctx context.Context, id string, cwd string) error {
 	if err != nil {
 		return err
 	}
-	_, repo, prefix, err := ticketCheckout(ctx, ticket, cwd)
+	mainRepo, repo, prefix, err := ticketCheckout(ctx, ticket, cwd)
 	if err != nil {
 		return err
 	}
@@ -156,11 +156,15 @@ func CloseNoChange(ctx context.Context, id string, cwd string) error {
 	if err != nil {
 		return err
 	}
+	// As with done, a plan awaiting review or changed on disk holds the ticket.
+	if err := requireReviewedPlan(ctx, id); err != nil {
+		return err
+	}
 	if claimed == "" {
 		return fmt.Errorf("ticket %s has no commit recorded at claim, so no change cannot be verified; "+
 			"run tix plan %s --file plans/%s.md, then tix done %s", ref, ref, ref, ref)
 	}
-	changes, err := ticketChanges(ctx, repo, claimed, prefix, ticket)
+	changes, err := checkoutChanges(ctx, mainRepo, repo, claimed, prefix, ticket)
 	if err != nil {
 		return fmt.Errorf("finding changes of ticket %s: %w", ref, err)
 	}
@@ -242,7 +246,7 @@ func requireHooks(ticket Ticket, prefix string) error {
 // requirePlanForChanges fails a ticket with no indexed plan that changed
 // anything since claim, or whose changes cannot be told for want of a claim
 // commit. A ticket already done, or outside git, passes.
-func requirePlanForChanges(ctx context.Context, ticket Ticket, dir, claimed, prefix string) error {
+func requirePlanForChanges(ctx context.Context, ticket Ticket, mainRepo, dir, claimed, prefix string) error {
 	if ticket.Plan != nil || ticket.Status == "done" || dir == "" || !inGitRepo(dir) {
 		return nil
 	}
@@ -254,7 +258,7 @@ func requirePlanForChanges(ctx context.Context, ticket Ticket, dir, claimed, pre
 	if claimed == "" {
 		return fmt.Errorf("ticket %s has no indexed plan and no commit recorded at claim; %s", ref, next)
 	}
-	changes, err := ticketChanges(ctx, dir, claimed, prefix, ticket)
+	changes, err := checkoutChanges(ctx, mainRepo, dir, claimed, prefix, ticket)
 	if err != nil {
 		return fmt.Errorf("finding changes of ticket %s: %w", ref, err)
 	}
