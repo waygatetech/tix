@@ -559,6 +559,9 @@ nc_id=$("$tmp/tix" add --project nochange "decide something" -b body --json --co
 "$tmp/tix" claim "$nc_id" >/dev/null
 check "edit refuses to set done" "edit cannot set status done" "$tmp/tix" edit "$nc_id" --status done
 check "close needs --no-change" "close needs --no-change" "$tmp/tix" close "$nc_id"
+check "override needs a reason" "override needs --reason" "$tmp/tix" override "$nc_id"
+check "override refuses a piped secret" "cannot be piped" sh -c 'echo secret | "$1" override "$2" --reason why' sh "$tmp/tix" "$nc_id"
+check "override has no --force" "unknown flag: --force" "$tmp/tix" override "$nc_id" --reason why --force
 echo x >"$nc/dirty"
 check "close --no-change refuses a dirty tree" "untracked dirty" env HOME="$tmp/nochange-home" "$tmp/tix" close "$nc_id" --no-change
 rm "$nc/dirty"

@@ -368,6 +368,47 @@ func TestWebEditTicketHandlerUpdatesFields(t *testing.T) {
 	}
 }
 
+func TestWebEditTicketHandlerRefusesDone(t *testing.T) {
+	tests := []struct {
+		name  string
+		claim bool
+		want  string
+	}{
+		{"open ticket", false, "open"},
+		{"claimed ticket", true, "in_progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupWebDB(t)
+			if _, err := tix.CreateProject(tix.Project{Name: "acme"}); err != nil {
+				t.Fatalf("CreateProject: %v", err)
+			}
+			id, err := tix.Add("fix login", "body", 1, "acme", nil)
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if tt.claim {
+				if _, err := tix.Claim(id); err != nil {
+					t.Fatalf("Claim: %v", err)
+				}
+			}
+
+			status, title := "done", "renamed"
+			recorder := do(t, webTestMux(), http.MethodPatch, fmt.Sprintf("/api/tickets/%s", id), webEditTicketRequest{Status: &status, Title: &title})
+			if recorder.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400: %s", recorder.Code, recorder.Body.String())
+			}
+			ticket, err := tix.Show(id)
+			if err != nil {
+				t.Fatalf("Show: %v", err)
+			}
+			if ticket.Status != tt.want || ticket.Title != "fix login" {
+				t.Fatalf("ticket = %q %q, want it unchanged as %q %q", ticket.Status, ticket.Title, tt.want, "fix login")
+			}
+		})
+	}
+}
+
 func TestWebEditTicketHandlerMakesTicketAChild(t *testing.T) {
 	setupWebDB(t)
 	if _, err := tix.CreateProject(tix.Project{Name: "acme"}); err != nil {

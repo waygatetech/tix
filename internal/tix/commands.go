@@ -497,6 +497,12 @@ func Done(id string) error {
 // holdReason says otherwise, in which case the reason is noted on the parent
 // and printed to stderr.
 func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLines *int) error {
+	return closeRecording(id, attempt, commit, actualLines, nil)
+}
+
+// closeRecording is closeTicket, also recording override, when non-nil, ahead
+// of the done event in the same transaction.
+func closeRecording(id string, attempt *doneAttempt, commit *doneCommit, actualLines *int, override *overrideEvent) error {
 	planPaths, err := ancestorPlanPaths(id)
 	if err != nil {
 		return err
@@ -507,6 +513,16 @@ func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLine
 	}
 	defer tx.Rollback()
 
+	if override != nil {
+		// Checked here so a close that lands first is not counted again.
+		var status string
+		if err := tx.QueryRow(`SELECT status FROM tickets WHERE id = ?`, id).Scan(&status); err != nil {
+			return fmt.Errorf("checking the status of %s: %w", id, err)
+		}
+		if status == "done" {
+			return fmt.Errorf("ticket %s is already done", id)
+		}
+	}
 	res, err := tx.Exec(`UPDATE tickets SET status = 'done', actual_lines = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, nullableInt(actualLines), id)
 	if err != nil {
 		return fmt.Errorf("update failed: %w", err)
@@ -517,6 +533,11 @@ func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLine
 	}
 	if attempt != nil {
 		if err := recordEvent(tx, id, "done_attempt", attempt); err != nil {
+			return err
+		}
+	}
+	if override != nil {
+		if err := recordEvent(tx, id, "override", override); err != nil {
 			return err
 		}
 	}

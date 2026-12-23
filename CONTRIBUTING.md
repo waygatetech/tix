@@ -7,7 +7,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Getting set up
 
-You need [Go](https://go.dev/dl/) 1.25 or newer. There is nothing else to install — the SQLite
+You need [Go](https://go.dev/dl/) 1.27.5 or newer. There is nothing else to install — the SQLite
 driver is pure Go, so there is no cgo toolchain to configure.
 
 ```sh
