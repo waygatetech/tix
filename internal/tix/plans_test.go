@@ -2,6 +2,7 @@ package tix
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIndexPlan(t *testing.T) {
@@ -124,7 +126,7 @@ func TestPlanHookReview(t *testing.T) {
 				t.Fatal(err)
 			}
 			if step.output == "" {
-				_, err = Approve(context.Background(), id)
+				_, err = Approve(context.Background(), id, "")
 			} else {
 				script := "#!/bin/sh\ncat >/dev/null\necho '" + step.output + "'\n"
 				if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
@@ -226,7 +228,7 @@ func TestHookExtensions(t *testing.T) {
 		t.Run(step.name, func(t *testing.T) {
 			if step.hookBody != "" {
 				writeHook("approve-hook", step.hookBody)
-				_, err := Approve(context.Background(), id)
+				_, err := Approve(context.Background(), id, "")
 				if step.wantErr == "" && err != nil {
 					t.Fatalf("Approve: %v", err)
 				}
@@ -308,7 +310,7 @@ func TestPlanEpic(t *testing.T) {
 			return err
 		}, "epic: " + epicRef + "\n", "no approved plan", 0, ""},
 		{"inside approved epic inherits", func() error {
-			_, err := Approve(context.Background(), epic)
+			_, err := Approve(context.Background(), epic, "")
 			return err
 		}, "epic: " + epicRef + "\nconcepts: [auth]\nnew_concepts: [billing]\ncontracts_changed: [api]\n", "", 0, epicRef},
 		{"outside the envelope tiers normally", nil, "epic: " + epicRef + "\nconcepts: [auth]\ncontracts_changed: [schema]\n", "", 2, ""},
@@ -684,5 +686,202 @@ func TestDefaultPlanPathFindsEarlierNames(t *testing.T) {
 				t.Errorf("DefaultPlanPath = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// approvedPlan creates a tier 1 ticket with one dependency and approves its
+// plan, returning the ids and the plan file's path and content.
+func approvedPlan(t *testing.T) (id, dependency, path, content string) {
+	t.Helper()
+	setupTestDB(t)
+	t.Setenv("HOME", t.TempDir())
+	repo := t.TempDir()
+	if _, err := CreateProject(Project{Name: "frontend", Key: "fe", RepoPath: repo}); err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	dependency, err := Add("first", "", 1, "frontend", nil)
+	if err != nil {
+		t.Fatalf("Add dependency: %v", err)
+	}
+	id, err = Add("plan me", "the body", 1, "frontend", nil)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if _, err := Edit(id, EditOptions{DependsOnIDs: &[]string{dependency}}); err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	for _, dir := range []string{"plans", ".tix"} {
+		if err := os.MkdirAll(filepath.Join(repo, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hook := "#!/bin/sh\ncat >/dev/null\necho '{\"tier\":1}'\n"
+	if err := os.WriteFile(filepath.Join(repo, ".tix", "plan-hook"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ref := FormatID("fe", id, nil)
+	path = filepath.Join(repo, "plans", ref+".md")
+	content = "---\nticket: " + ref + "\nconcepts: [auth]\npaths: [cmd/*.go]\ncontracts_changed: [api]\n" +
+		"acceptance: [it works]\ntests: [a_test.go]\ndecisions: []\n---\nbody text\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IndexPlan(context.Background(), id, path); err != nil {
+		t.Fatalf("IndexPlan: %v", err)
+	}
+	if _, err := Approve(context.Background(), id, "tester"); err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	return id, dependency, path, content
+}
+
+func reviewState(t *testing.T, id string) string {
+	t.Helper()
+	plan, err := planFor(id)
+	if err != nil {
+		t.Fatalf("planFor: %v", err)
+	}
+	return plan.Review.State
+}
+
+func TestApprovalBoundToPlanFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		old, new string
+		want     string
+	}{
+		{"unchanged", "", "", ReviewApproved},
+		{"CRLF line endings", "\n", "\r\n", ReviewApproved},
+		{"trailing whitespace", "body text\n", "body text  \t\n\n\n", ReviewApproved},
+		{"acceptance", "it works", "it mostly works", ReviewAwaiting},
+		{"tests", "a_test.go", "b_test.go", ReviewAwaiting},
+		{"decisions", "decisions: []", "decisions: [{q: which}]", ReviewAwaiting},
+		{"contracts", "[api]", "[api, schema]", ReviewAwaiting},
+		{"wider paths", "[cmd/*.go]", "[cmd/*.go, internal/**]", ReviewAwaiting},
+		{"narrower paths", "[cmd/*.go]", "[cmd/plan.go]", ReviewAwaiting},
+		{"concepts", "[auth]", "[billing]", ReviewAwaiting},
+		{"unknown key", "decisions: []", "decisions: []\nnote: x", ReviewAwaiting},
+		{"body text", "body text", "other text", ReviewAwaiting},
+		{"leading whitespace", "body text", "  body text", ReviewAwaiting},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, _, path, content := approvedPlan(t)
+			if err := os.WriteFile(path, []byte(strings.ReplaceAll(content, tc.old, tc.new)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := IndexPlan(context.Background(), id, path)
+			if err != nil {
+				t.Fatalf("IndexPlan: %v", err)
+			}
+			if plan.Review.State != tc.want {
+				t.Fatalf("state = %q, want %q", plan.Review.State, tc.want)
+			}
+			if kept := plan.Review.Actor == "tester"; kept != (tc.want == ReviewApproved) {
+				t.Errorf("actor = %q with state %q", plan.Review.Actor, plan.Review.State)
+			}
+		})
+	}
+}
+
+func TestApprovalBoundToTicket(t *testing.T) {
+	text := func(s string) *string { return &s }
+	priority := 4
+	tests := []struct {
+		name   string
+		change func(id, dependency string) error
+		want   string
+	}{
+		{"title", func(id, _ string) error { _, err := Edit(id, EditOptions{Title: text("new")}); return err }, ReviewAwaiting},
+		{"body", func(id, _ string) error { _, err := Edit(id, EditOptions{Body: text("new")}); return err }, ReviewAwaiting},
+		{"parent", func(id, dep string) error { _, err := Edit(id, EditOptions{ParentID: &dep}); return err }, ReviewAwaiting},
+		{"cleared dependencies", func(id, _ string) error { _, err := Edit(id, EditOptions{ClearDependencies: true}); return err }, ReviewAwaiting},
+		{"removed dependency ticket", func(_, dep string) error { return Remove(dep, "frontend") }, ReviewAwaiting},
+		{"same title", func(id, _ string) error { _, err := Edit(id, EditOptions{Title: text("plan me")}); return err }, ReviewApproved},
+		{"priority", func(id, _ string) error { _, err := Edit(id, EditOptions{Priority: &priority}); return err }, ReviewApproved},
+		{"status", func(id, _ string) error { _, err := Edit(id, EditOptions{Status: text("deferred")}); return err }, ReviewApproved},
+		{"order", func(id, dependency string) error { return Reorder([]string{id, dependency}) }, ReviewApproved},
+		{"note", func(id, _ string) error { return Note(id, "a note") }, ReviewApproved},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, dependency, path, _ := approvedPlan(t)
+			if err := tc.change(id, dependency); err != nil {
+				t.Fatalf("change: %v", err)
+			}
+			if got := reviewState(t, id); got != tc.want {
+				t.Fatalf("state after change = %q, want %q", got, tc.want)
+			}
+			plan, err := IndexPlan(context.Background(), id, path)
+			if err != nil {
+				t.Fatalf("IndexPlan: %v", err)
+			}
+			if plan.Review.State != tc.want {
+				t.Errorf("state after re-plan = %q, want %q", plan.Review.State, tc.want)
+			}
+		})
+	}
+}
+
+func TestApproveRefusesChangedContent(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(id, path, content string) error
+	}{
+		{"plan file", func(_, path, content string) error { return os.WriteFile(path, []byte(content+"more\n"), 0o644) }},
+		{"ticket body", func(id, _, _ string) error {
+			body := "new"
+			_, err := Edit(id, EditOptions{Body: &body})
+			return err
+		}},
+		{"missing plan file", func(_, path, _ string) error { return os.Remove(path) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, _, path, content := approvedPlan(t)
+			// Put the plan back in the queue with the hash it was indexed with.
+			if _, err := db.Exec(`UPDATE tickets SET plan = json_set(plan, '$.review.state', ?) WHERE id = ?`, ReviewAwaiting, id); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.change(id, path, content); err != nil {
+				t.Fatalf("change: %v", err)
+			}
+			if _, err := Approve(context.Background(), id, ""); err == nil {
+				t.Fatal("Approve() succeeded, want an error")
+			}
+			if got := reviewState(t, id); got != ReviewAwaiting {
+				t.Errorf("state = %q, want %q", got, ReviewAwaiting)
+			}
+		})
+	}
+}
+
+func TestApproveEventRecordsActorAndHash(t *testing.T) {
+	id, _, _, _ := approvedPlan(t)
+	plan, err := planFor(id)
+	if err != nil {
+		t.Fatalf("planFor: %v", err)
+	}
+	events, err := Events(id)
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	var data struct {
+		Hash       string `json:"hash"`
+		ApprovedBy string `json:"approved_by"`
+		Actor      string `json:"actor"`
+	}
+	for _, event := range events {
+		if event.Event == "approve" {
+			if err := json.Unmarshal(event.Data, &data); err != nil {
+				t.Fatalf("decoding approve event: %v", err)
+			}
+		}
+	}
+	if len(data.Hash) != 64 || data.Hash != plan.Review.Hash || data.ApprovedBy == "" || data.Actor != "tester" {
+		t.Errorf("approve event = %+v, want the review's hash %q, an OS user and actor tester", data, plan.Review.Hash)
+	}
+	if _, err := time.Parse(time.RFC3339, plan.Review.ApprovedAt); err != nil {
+		t.Errorf("approved_at = %q: %v", plan.Review.ApprovedAt, err)
 	}
 }

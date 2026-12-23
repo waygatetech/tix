@@ -3,14 +3,18 @@ package tix
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -80,6 +84,14 @@ type Review struct {
 	// InheritedFrom is the epic whose approval a tier 0 plan rides on, so
 	// stats can tell skipped reviews from plans that never needed one.
 	InheritedFrom string `json:"inherited_from,omitempty"`
+	// Hash is the approvalHash of what was indexed, so an approval holds only
+	// for that content. Plans indexed before approvals were hashed have none.
+	Hash string `json:"hash,omitempty"`
+	// ApprovedBy is the OS user that ran tix approve. Actor is whatever the
+	// caller reported about itself and is not verified.
+	ApprovedBy string `json:"approved_by,omitempty"`
+	ApprovedAt string `json:"approved_at,omitempty"`
+	Actor      string `json:"actor,omitempty"`
 }
 
 // Decision is a choice the plan leaves for a human to rule on.
@@ -250,17 +262,104 @@ func runPlanHook(ctx context.Context, hook string, plan Plan, epic *Plan) (Revie
 	return Review{Tier: *result.Tier, Reason: result.Reason}, nil
 }
 
-// nextReview carries an approval across a re-plan only while the tier does not
-// rise; anything at tier 1+ without one waits for a human.
-func nextReview(prev *Review, got Review) *Review {
+// nextReview carries an approval across a re-plan only while the content hash
+// is unchanged and the tier does not rise; anything else at tier 1+ waits for a
+// human.
+func nextReview(prev *Review, got Review, hash string) *Review {
 	if got.Tier == 0 {
 		return &got
 	}
+	got.Hash = hash
 	got.State = ReviewAwaiting
-	if prev != nil && prev.State == ReviewApproved && got.Tier <= prev.Tier {
+	if prev != nil && prev.State == ReviewApproved && prev.Hash == hash && got.Tier <= prev.Tier {
 		got.State = ReviewApproved
+		got.ApprovedBy, got.ApprovedAt, got.Actor = prev.ApprovedBy, prev.ApprovedAt, prev.Actor
 	}
 	return &got
+}
+
+type rowQueryer interface {
+	sqlQueryer
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// approvalHash is what an approval is bound to: the whole plan file and the
+// ticket's title, body, parent and dependencies. Priority, order, status and
+// notes are left out, so changing them keeps an approval.
+func approvalHash(q rowQueryer, id string, plan []byte) (string, error) {
+	var title, body, parent string
+	if err := q.QueryRow(`SELECT title, COALESCE(body, ''), COALESCE(parent_id, '') FROM tickets WHERE id = ?`, id).Scan(&title, &body, &parent); err != nil {
+		return "", fmt.Errorf("loading ticket %s to hash: %w", id, err)
+	}
+	dependencies, err := queryStrings(q, `SELECT depends_on_id FROM ticket_dependencies WHERE ticket_id = ? ORDER BY depends_on_id`, id)
+	if err != nil {
+		return "", fmt.Errorf("loading dependencies of %s to hash: %w", id, err)
+	}
+	// JSON keeps the fields apart, so text cannot move between them unnoticed.
+	// The texts are bytes so invalid UTF-8 is not replaced before hashing.
+	encoded, err := json.Marshal(struct {
+		Plan, Title, Body []byte
+		Parent            string
+		Dependencies      []string
+	}{normalizeText(plan), normalizeText([]byte(title)), normalizeText([]byte(body)), parent, dependencies})
+	if err != nil {
+		return "", fmt.Errorf("encoding approval content of %s: %w", id, err)
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// normalizeText drops the differences an editor or checkout makes on its own:
+// CRLF line endings and trailing whitespace.
+func normalizeText(data []byte) []byte {
+	lines := bytes.Split(data, []byte("\n"))
+	for i := range lines {
+		lines[i] = bytes.TrimRight(lines[i], " \t\r")
+	}
+	return bytes.TrimRight(bytes.Join(lines, []byte("\n")), "\n")
+}
+
+func queryStrings(q sqlQueryer, query string, args ...any) ([]string, error) {
+	rows, err := q.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []string{}
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
+// revokeApproval returns an approved plan to the review queue because the
+// ticket it was approved for has changed. Any other plan is left alone.
+func revokeApproval(tx *sql.Tx, id string) error {
+	var raw sql.NullString
+	if err := tx.QueryRow(`SELECT plan FROM tickets WHERE id = ?`, id).Scan(&raw); err != nil {
+		return fmt.Errorf("loading plan to revoke: %w", err)
+	}
+	if !raw.Valid {
+		return nil
+	}
+	var plan Plan
+	if err := json.Unmarshal([]byte(raw.String), &plan); err != nil {
+		return fmt.Errorf("decoding cached plan: %w", err)
+	}
+	if plan.Review == nil || plan.Review.State != ReviewApproved {
+		return nil
+	}
+	plan.Review.State = ReviewAwaiting
+	plan.Review.ApprovedBy, plan.Review.ApprovedAt, plan.Review.Actor = "", "", ""
+	if err := storePlan(tx, id, plan); err != nil {
+		return err
+	}
+	// A plan event restarts the wait that the queue and stats measure.
+	return recordEvent(tx, id, "plan", plan.Review)
 }
 
 // IndexPlan parses the plan at path (or the default path when empty), runs the
@@ -335,7 +434,6 @@ func IndexPlan(ctx context.Context, id string, path string) (Plan, error) {
 	if got.Tier > 0 && len(plan.Acceptance) == 0 {
 		return Plan{}, fmt.Errorf("%s: tier %d plans need acceptance criteria: list observable, testable statements under acceptance", path, got.Tier)
 	}
-	plan.Review = nextReview(prev, got)
 
 	// The lease check and the store share a transaction, so two agents
 	// planning the same concept cannot both pass the check.
@@ -347,6 +445,11 @@ func IndexPlan(ctx context.Context, id string, path string) (Plan, error) {
 	if err := checkLeases(tx, ticket, prefix, shorts, epicID, plan); err != nil {
 		return Plan{}, err
 	}
+	hash, err := approvalHash(tx, id, data)
+	if err != nil {
+		return Plan{}, err
+	}
+	plan.Review = nextReview(prev, got, hash)
 	if err := storePlan(tx, id, plan); err != nil {
 		return Plan{}, err
 	}
@@ -585,8 +688,10 @@ func Concepts(project string) ([]Concept, error) {
 
 // Approve records a human's sign-off on a plan awaiting review. The project's
 // approve hook, if any, runs first with {ticket, plan} on stdin; a non-zero
-// exit leaves the plan awaiting review.
-func Approve(ctx context.Context, id string) (Plan, error) {
+// exit leaves the plan awaiting review. It refuses a plan file or ticket that
+// changed since tix plan indexed it, since the tier and the reviewer saw the
+// indexed content. actor is the caller's own account of itself.
+func Approve(ctx context.Context, id string, actor string) (Plan, error) {
 	plan, err := planFor(id)
 	if err != nil {
 		return Plan{}, err
@@ -602,12 +707,12 @@ func Approve(ctx context.Context, id string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	data, err := os.ReadFile(plan.Path)
+	if err != nil {
+		return Plan{}, fmt.Errorf("reading plan (run tix plan --file if it moved): %w", err)
+	}
 	if hook != "" {
 		// Extensions are not cached, so read them back from the plan file.
-		data, err := os.ReadFile(plan.Path)
-		if err != nil {
-			return Plan{}, fmt.Errorf("reading plan for approve hook: %w", err)
-		}
 		parsed, err := ParsePlan(data)
 		if err != nil {
 			return Plan{}, fmt.Errorf("%s: %w", plan.Path, err)
@@ -621,16 +726,37 @@ func Approve(ctx context.Context, id string) (Plan, error) {
 			return Plan{}, err
 		}
 	}
-	plan.Review.State = ReviewApproved
+	osUser, err := user.Current()
+	if err != nil {
+		return Plan{}, fmt.Errorf("looking up the approving user: %w", err)
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return Plan{}, fmt.Errorf("beginning approve transaction: %w", err)
 	}
 	defer tx.Rollback()
+	// Hashed after the hook, so a ticket edited while it ran is caught.
+	hash, err := approvalHash(tx, id, data)
+	if err != nil {
+		return Plan{}, err
+	}
+	if plan.Review.Hash != "" && plan.Review.Hash != hash {
+		return Plan{}, fmt.Errorf("ticket %s or its plan changed since it was indexed; run tix plan again before approving", id)
+	}
+	plan.Review.State = ReviewApproved
+	plan.Review.Hash = hash
+	plan.Review.ApprovedBy = osUser.Username
+	plan.Review.ApprovedAt = time.Now().UTC().Format(time.RFC3339)
+	plan.Review.Actor = actor
 	if err := storePlan(tx, id, *plan); err != nil {
 		return Plan{}, err
 	}
-	if err := recordEvent(tx, id, "approve", map[string]int{"tier": plan.Review.Tier}); err != nil {
+	if err := recordEvent(tx, id, "approve", map[string]any{
+		"tier":        plan.Review.Tier,
+		"hash":        hash,
+		"approved_by": plan.Review.ApprovedBy,
+		"actor":       actor,
+	}); err != nil {
 		return Plan{}, err
 	}
 	if err := tx.Commit(); err != nil {

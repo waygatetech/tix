@@ -323,7 +323,7 @@ For work that needs scoping, the loop grows a plan:
 1. **Claim** — `tix claim-next` skips tickets whose plan concepts another in-progress ticket has leased.
 2. **Scope** — check in-flight work with `tix leases` and the repo's `concepts.yaml` with `tix concepts`.
 3. **Plan** — write `plans/<key>-ID.md` with `concepts`, `new_concepts`, and `paths` frontmatter, then `tix plan ID` to index it and lease its concepts.
-4. **Approve** — if a plan hook tiers it 1 or higher, `tix plan` exits 3 until a human runs `tix approve ID`.
+4. **Approve** — if a plan hook tiers it 1 or higher, `tix plan` exits 3 until a human runs `tix approve ID` (`--actor` records who says they are approving). The approval covers the plan file and the ticket's title, body, parent and dependencies: changing any of them, apart from line endings and trailing whitespace, sends the plan back to review.
 5. **Implement** — change only files the plan's `paths` cover.
 6. **Done** — `tix done ID`, with `tix check ID` run first (ideally from a done hook) to reject a diff outside the plan. For a ticket worked in a `.worktrees/<key>-ID` git worktree, the check and the done hook run there.
 
