@@ -1,26 +1,44 @@
 #!/bin/sh
 # Default tix plan hook. tix sends a ticket's parsed plan frontmatter as JSON
-# on stdin; this prints the review tier. Copy it to <repo>/.tix/plan-hook or
-# ~/.tix/plan-hook and edit the rules to suit the team. Requires jq.
+# on stdin; this prints the review tier and what triggered it. Copy it to
+# <repo>/.tix/plan-hook or ~/.tix/plan-hook and edit the rules to suit the team.
+# Requires jq.
 #
 #   tier 0: the plan stays inside its approved epic (.epic is that epic's
-#           frontmatter): no concepts or contracts beyond the epic's, and no
-#           decisions of its own
-#   tier 2: the plan adds concepts or changes contracts
+#           frontmatter): no concepts or contracts beyond the epic's, no
+#           decisions of its own, and no sensitive paths
+#   tier 2: the plan adds concepts, changes contracts or names a sensitive path
 #   tier 1: the plan spans several concepts or leaves decisions open
 #   tier 0: everything else
+#
+# Sensitive paths are matched on the text of the plan's paths, so a broad glob
+# such as internal/** does not match.
 exec jq -c '
   def n(f): (f // []) | length;
   def within(a; b): ((a // []) - (b // [])) | length == 0;
-  if (.epic | type) == "object"
-     and within(.concepts + .new_concepts; .epic.concepts + .epic.new_concepts)
-     and within(.contracts_changed; .epic.contracts_changed)
-     and n(.decisions) == 0 then
-    {tier: 0, reason: ("inside approved epic " + .epic.ticket)}
-  elif n(.new_concepts) > 0 or n(.contracts_changed) > 0 then
-    {tier: 2, reason: "new concepts or changed contracts"}
-  elif n(.concepts) > 1 or n(.decisions) > 0 then
-    {tier: 1, reason: "multiple concepts or open decisions"}
-  else
-    {tier: 0}
-  end'
+  def sensitive:
+    test("(^|/)(migrations|auth|\\.github|\\.tix|\\.claude)(/|$)")
+    or test("(^|/)(\\.vet\\.yaml|AGENTS\\.md|CLAUDE\\.md)$");
+  def trigger(hit; c; k): if hit then {code: c, class: k} else empty end;
+  any(.paths[]?; sensitive) as $sensitive
+  | (if all(.decisions[]?; .category == "technical") then "complexity" else "judgment" end) as $open
+  | [ trigger(n(.new_concepts) > 0; "new_concepts"; "complexity"),
+      trigger(n(.contracts_changed) > 0; "contracts_changed"; "complexity"),
+      trigger(n(.concepts) > 1; "multiple_concepts"; "complexity"),
+      trigger(n(.decisions) > 0; "open_decisions"; $open),
+      trigger($sensitive; "sensitive_path"; "judgment") ] as $triggers
+  | if (.epic | type) == "object"
+       and within(.concepts + .new_concepts; .epic.concepts + .epic.new_concepts)
+       and within(.contracts_changed; .epic.contracts_changed)
+       and n(.decisions) == 0
+       and ($sensitive | not) then
+      {tier: 0, reason: ("inside approved epic " + .epic.ticket), triggers: []}
+    elif $sensitive then
+      {tier: 2, reason: "sensitive path", triggers: $triggers}
+    elif n(.new_concepts) > 0 or n(.contracts_changed) > 0 then
+      {tier: 2, reason: "new concepts or changed contracts", triggers: $triggers}
+    elif n(.concepts) > 1 or n(.decisions) > 0 then
+      {tier: 1, reason: "multiple concepts or open decisions", triggers: $triggers}
+    else
+      {tier: 0, triggers: $triggers}
+    end'

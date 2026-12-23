@@ -98,6 +98,21 @@ type Review struct {
 	ApprovedBy string `json:"approved_by,omitempty"`
 	ApprovedAt string `json:"approved_at,omitempty"`
 	Actor      string `json:"actor,omitempty"`
+	// Triggers are the plan hook's reasons for the tier.
+	Triggers []Trigger `json:"triggers,omitempty"`
+}
+
+// Trigger classes: complexity is about the size of the design, judgment is a
+// question only a human can answer.
+const (
+	ClassComplexity = "complexity"
+	ClassJudgment   = "judgment"
+)
+
+// Trigger is one reason a plan hook gave for its tier.
+type Trigger struct {
+	Code  string `json:"code"`
+	Class string `json:"class"`
 }
 
 // Decision is a choice the plan leaves for a human to rule on.
@@ -106,6 +121,18 @@ type Decision struct {
 	Options   []string `json:"options" yaml:"options"`
 	Recommend string   `json:"recommend" yaml:"recommend"`
 	Why       string   `json:"why" yaml:"why"`
+	// Category is technical, product, security or irreversible. Hooks treat a
+	// missing one as needing judgment.
+	Category string `json:"category,omitempty" yaml:"category"`
+}
+
+// validCategory reports whether a decision may carry category.
+func validCategory(category string) bool {
+	switch category {
+	case "", "technical", "product", "security", "irreversible":
+		return true
+	}
+	return false
 }
 
 // ParsePlan reads the YAML frontmatter between the leading "---" lines. Keys
@@ -139,6 +166,11 @@ func ParsePlan(data []byte) (Plan, error) {
 	}
 	if plan.Ticket == "" {
 		return Plan{}, errors.New("plan frontmatter is missing ticket")
+	}
+	for _, decision := range plan.Decisions {
+		if !validCategory(decision.Category) {
+			return Plan{}, fmt.Errorf("decision %q has category %q: use technical, product, security or irreversible", decision.Q, decision.Category)
+		}
 	}
 	return plan, nil
 }
@@ -238,8 +270,10 @@ func hookCmd(ctx context.Context, hook, name string, input any) ([]byte, error) 
 }
 
 // runPlanHook sends the plan as JSON on stdin and reads back
-// {"tier": 0-2, "reason": "..."}. A failing or malformed hook is an error
-// rather than tier 0: a broken policy should not wave plans through.
+// {"tier": 0-2, "reason": "...", "triggers": [{"code", "class"}]}. A failing or
+// malformed hook is an error rather than tier 0: a broken policy should not
+// wave plans through. A review the hook did not explain, with no triggers key or
+// none at tier 1+, is recorded as unclassified.
 // An epic, when the plan names one, replaces the plan's epic ref in the input.
 func runPlanHook(ctx context.Context, hook string, plan Plan, epic *Plan) (Review, error) {
 	input, err := hookInput(plan)
@@ -256,8 +290,9 @@ func runPlanHook(ctx context.Context, hook string, plan Plan, epic *Plan) (Revie
 		return Review{}, err
 	}
 	var result struct {
-		Tier   *int   `json:"tier"`
-		Reason string `json:"reason"`
+		Tier     *int      `json:"tier"`
+		Reason   string    `json:"reason"`
+		Triggers []Trigger `json:"triggers"`
 	}
 	if err := json.Unmarshal(out, &result); err != nil {
 		return Review{}, fmt.Errorf("parsing plan hook %s output: %w", hook, err)
@@ -265,7 +300,16 @@ func runPlanHook(ctx context.Context, hook string, plan Plan, epic *Plan) (Revie
 	if result.Tier == nil || *result.Tier < 0 || *result.Tier > 2 {
 		return Review{}, fmt.Errorf("plan hook %s must print a tier from 0 to 2", hook)
 	}
-	return Review{Tier: *result.Tier, Reason: result.Reason}, nil
+	for _, trigger := range result.Triggers {
+		if trigger.Code == "" || (trigger.Class != ClassComplexity && trigger.Class != ClassJudgment) {
+			return Review{}, fmt.Errorf("plan hook %s printed trigger %q with class %q: each needs a code and a class of complexity or judgment", hook, trigger.Code, trigger.Class)
+		}
+	}
+	// A nil slice means no triggers key; [] at tier 0 means nothing fired.
+	if result.Triggers == nil || (*result.Tier > 0 && len(result.Triggers) == 0) {
+		result.Triggers = []Trigger{{Code: "unclassified", Class: ClassJudgment}}
+	}
+	return Review{Tier: *result.Tier, Reason: result.Reason, Triggers: result.Triggers}, nil
 }
 
 // nextReview carries an approval across a re-plan only while the content hash
