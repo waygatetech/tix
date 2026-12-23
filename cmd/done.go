@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -53,6 +54,14 @@ output names the failing stage.`,
 		fmt.Printf("%s done %s\n", tix.FormatID(prefix, id, shorts), ticketContext(ticket))
 		return nil
 	},
+}
+
+// reviewExit gives an error caused by a plan awaiting review its own exit code.
+func reviewExit(err error) error {
+	if errors.Is(err, tix.ErrAwaitingReview) {
+		return exitError{code: exitAwaitingReview, err: err}
+	}
+	return err
 }
 
 func init() {
