@@ -89,6 +89,49 @@ func ClaimBase(id string) (string, error) {
 	return base, nil
 }
 
+// defaultBranch is the local default branch of the repo at dir: the one
+// origin/HEAD names, else main or master. It is "" when none of those exist.
+func defaultBranch(ctx context.Context, dir string) (string, error) {
+	var names []string
+	out, err := git(ctx, dir, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+	switch {
+	case err == nil:
+		names = append(names, strings.TrimPrefix(strings.TrimSpace(out), "origin/"))
+	case !exitedOne(err):
+		return "", fmt.Errorf("finding default branch: %w", err)
+	}
+	for _, name := range append(names, "main", "master") {
+		_, err := git(ctx, dir, "show-ref", "-q", "--verify", "refs/heads/"+name)
+		if err == nil {
+			return name, nil
+		}
+		if !exitedOne(err) {
+			return "", fmt.Errorf("finding default branch: %w", err)
+		}
+	}
+	return "", nil
+}
+
+// directCommits lists the non-merge commits made straight on branch since
+// commit since: its first-parent history, so merged ticket branches are not
+// included.
+func directCommits(ctx context.Context, dir, since, branch string) ([]string, error) {
+	out, err := git(ctx, dir, "rev-list", "--first-parent", "--no-merges", since+".."+branch)
+	if err != nil {
+		return nil, fmt.Errorf("listing commits made on %s since claim: %w", branch, err)
+	}
+	return strings.Fields(out), nil
+}
+
+// commitFiles lists the files commit sha changes.
+func commitFiles(ctx context.Context, dir, sha string) ([]string, error) {
+	out, err := git(ctx, dir, "diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--no-renames", "-z", sha)
+	if err != nil {
+		return nil, fmt.Errorf("listing files of commit %s: %w", sha, err)
+	}
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), nil
+}
+
 // verifyBase fails unless commit sha exists in the checkout at dir and is in
 // the history of one of refs.
 func verifyBase(ctx context.Context, dir, sha string, refs ...string) error {

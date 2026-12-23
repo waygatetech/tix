@@ -34,9 +34,7 @@ var claimCmd = &cobra.Command{
 		if err != nil {
 			return capacityExit(err)
 		}
-		if err := noteMissingBase(ticket.ID); err != nil {
-			return err
-		}
+		noteMissingBase(ticket.ID)
 		if jsonOutput {
 			return printJSON(ticket, compactOutput, fieldsOutput)
 		}
@@ -47,16 +45,15 @@ var claimCmd = &cobra.Command{
 var claimOverCap bool
 
 // noteMissingBase says on stderr when a claim recorded no commit for the gates
-// to diff from.
-func noteMissingBase(id string) error {
+// to diff from. The ticket is already claimed, so a failure here only warns.
+func noteMissingBase(id string) {
 	base, err := tix.ClaimBase(id)
-	if err != nil {
-		return err
-	}
-	if base == "" {
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "warning: reading the recorded base commit: %v\n", err)
+	case base == "":
 		fmt.Fprintln(os.Stderr, "note: no base commit recorded; the project has no git checkout with a commit")
 	}
-	return nil
 }
 
 // capacityExit lists what is waiting on review and returns the at-capacity

@@ -1159,7 +1159,7 @@ func ClaimNextEvaluated(ctx context.Context, project string) (Ticket, *JevEvalua
 		return Ticket{}, nil, err
 	}
 	if cfg.Mode == JevOff {
-		ticket, err := claimNext(project)
+		ticket, err := claimNext(ctx, project)
 		return ticket, nil, err
 	}
 
@@ -1176,7 +1176,7 @@ func ClaimNextEvaluated(ctx context.Context, project string) (Ticket, *JevEvalua
 	if cfg.Mode == JevEnforce && evaluation.Err == nil && evaluation.PolicyDecision == "require_human_input" {
 		status = "blocked"
 	}
-	ticket, err := transitionOpenTicket(candidate.ID, status)
+	ticket, err := transitionOpenTicket(ctx, candidate.ID, status)
 	if err != nil {
 		return Ticket{}, &evaluation, err
 	}
@@ -1213,16 +1213,16 @@ func claim(id string, overCap bool) (Ticket, error) {
 			return Ticket{}, err
 		}
 	}
-	return transitionOpenTicket(id, "in_progress")
+	return transitionOpenTicket(context.Background(), id, "in_progress")
 }
 
-func claimNext(project string) (Ticket, error) {
+func claimNext(ctx context.Context, project string) (Ticket, error) {
 	project, err := ResolveProject(project)
 	if err != nil {
 		return Ticket{}, err
 	}
 	// Read before the transaction so git never runs while it is open.
-	base, err := projectHead(context.Background(), project)
+	base, err := projectHead(ctx, project)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -1273,12 +1273,12 @@ func claimNext(project string) (Ticket, error) {
 	return ticket, nil
 }
 
-func transitionOpenTicket(id string, status string) (Ticket, error) {
+func transitionOpenTicket(ctx context.Context, id string, status string) (Ticket, error) {
 	current, err := Show(id)
 	if err != nil {
 		return Ticket{}, err
 	}
-	base, err := projectHead(context.Background(), current.Project)
+	base, err := projectHead(ctx, current.Project)
 	if err != nil {
 		return Ticket{}, err
 	}

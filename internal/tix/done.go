@@ -105,12 +105,14 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	}
 	if claimed != "" {
 		refs := []string{"HEAD"}
-		mainHead, err := projectHead(ctx, ticket.Project)
-		if err != nil {
-			return err
-		}
-		if mainHead != "" {
-			refs = append(refs, mainHead)
+		if repo != "" {
+			branch, err := defaultBranch(ctx, repo)
+			if err != nil {
+				return err
+			}
+			if branch != "" {
+				refs = append(refs, branch)
+			}
 		}
 		if err := verifyBase(ctx, repo, claimed, refs...); err != nil {
 			return err

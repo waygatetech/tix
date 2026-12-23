@@ -116,6 +116,76 @@ func TestGatesFromClaimBase(t *testing.T) {
 	}
 }
 
+func TestCheckWorktreeCutBeforeDirectCommit(t *testing.T) {
+	id, repo, run := claimRepo(t)
+	ref := FormatID("ap", id, nil)
+	run(repo, "worktree", "add", "-q", filepath.Join(worktreesDir, ref), "-b", ref)
+	writeFile(t, filepath.Join(repo, worktreesDir, ref, "plans", ref+".md"),
+		"---\nticket: "+ref+"\npaths: [\"internal/**\"]\n---\n")
+
+	// Another ticket merges, then someone commits straight to main.
+	run(repo, "checkout", "-q", "-b", "other")
+	writeFile(t, filepath.Join(repo, "merged.txt"), "another ticket\n")
+	run(repo, "add", "merged.txt")
+	run(repo, "commit", "-q", "-m", "other work")
+	run(repo, "checkout", "-q", "main")
+	run(repo, "merge", "-q", "--no-ff", "-m", "merge other", "other")
+	writeFile(t, filepath.Join(repo, "stray.txt"), "committed on main\n")
+	writeFile(t, filepath.Join(repo, conceptsFile), "sneaked:\n  module: x\n")
+	run(repo, "add", "stray.txt", conceptsFile)
+	run(repo, "commit", "-q", "-m", "direct")
+
+	result, err := Check(context.Background(), id, "main")
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if want := []string{"stray.txt"}; !slices.Equal(result.OutOfScope, want) {
+		t.Errorf("OutOfScope = %v, want %v", result.OutOfScope, want)
+	}
+	if want := []string{"sneaked"}; !slices.Equal(result.UndeclaredConcepts, want) {
+		t.Errorf("UndeclaredConcepts = %v, want %v", result.UndeclaredConcepts, want)
+	}
+}
+
+func TestDoneVerifiesAgainstDefaultBranch(t *testing.T) {
+	tests := []struct {
+		name    string
+		onMain  bool
+		wantErr string
+	}{
+		{name: "base on main only", onMain: true},
+		{name: "base on the checked out branch only", wantErr: "not in the history"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, repo, run := claimRepo(t)
+			ref := FormatID("ap", id, nil)
+			// The ticket's worktree shares no commit with the claim base.
+			run(repo, "worktree", "add", "-q", "--orphan", "-b", ref, filepath.Join(worktreesDir, ref))
+			tree := filepath.Join(repo, worktreesDir, ref)
+			run(tree, "commit", "-q", "--allow-empty", "-m", "unrelated")
+			writeFile(t, filepath.Join(tree, "plans", ref+".md"),
+				"---\nticket: "+ref+"\npaths: [\"internal/**\"]\n---\n")
+			run(repo, "checkout", "-q", "-b", "elsewhere")
+			if !tt.onMain {
+				// Move the base off main and onto the main checkout's branch.
+				run(repo, "branch", "-q", "-f", "main", ref)
+			}
+
+			err := RunDone(context.Background(), id, "")
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("RunDone: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("RunDone error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func onlyTicketID(t *testing.T) string {
 	t.Helper()
 	var id string
