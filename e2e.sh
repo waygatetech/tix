@@ -344,6 +344,11 @@ chmod +x "$tmp/home/.tix/done-hook"
 check_status "done refuses when the done hook fails" 1 env HOME="$tmp/home" "$tmp/tix" done "$login"
 check "the failed attempt records its stage" '"result":"fail","stage":"test"' "$tmp/tix" show "$login" --events --json --compact
 rm "$tmp/home/.tix/done-hook"
+capped=$("$tmp/tix" add "over the cap" -b body --project acme --json --compact | sed 's/.*"id":"\([^"]*\)".*/\1/')
+check_status "claim stops at the cap" 4 env TIX_MAX_ACTIVE=1 "$tmp/tix" claim "$capped"
+check "claim --over-cap claims past it and says there is no base" "no base commit recorded" env TIX_MAX_ACTIVE=1 "$tmp/tix" claim "$capped" --over-cap
+check "claim --over-cap records a claim event" '"event":"claim"' "$tmp/tix" show "$capped" --events --json --compact
+"$tmp/tix" rm "$capped" --project acme >/dev/null
 check "done marks a ticket" "$(ref "$login") done (acme: fix login bug)" env HOME="$tmp/home" "$tmp/tix" done "$login"
 check_absent "list excludes done ticket" "$(ref "$login")" "$tmp/tix" list --project acme
 check "list --all shows done ticket" "x $(ref "$login")" "$tmp/tix" list --project acme -a

@@ -1191,6 +1191,16 @@ func ClaimNextEvaluated(ctx context.Context, project string) (Ticket, *JevEvalua
 // capacity so that a ticket that cannot be claimed anyway reports why, rather
 // than sending the caller off to clear the review queue.
 func Claim(id string) (Ticket, error) {
+	return claim(id, false)
+}
+
+// ClaimOverCap is Claim without the active-work caps, for a ticket a human
+// named.
+func ClaimOverCap(id string) (Ticket, error) {
+	return claim(id, true)
+}
+
+func claim(id string, overCap bool) (Ticket, error) {
 	ticket, err := Show(id)
 	if err != nil {
 		return Ticket{}, err
@@ -1198,14 +1208,21 @@ func Claim(id string) (Ticket, error) {
 	if ticket.Status != "open" {
 		return Ticket{}, fmt.Errorf("ticket %s is %s; only open tickets can be claimed", id, ticket.Status)
 	}
-	if err := CheckCapacity(ticket.Project); err != nil {
-		return Ticket{}, err
+	if !overCap {
+		if err := CheckCapacity(ticket.Project); err != nil {
+			return Ticket{}, err
+		}
 	}
 	return transitionOpenTicket(id, "in_progress")
 }
 
 func claimNext(project string) (Ticket, error) {
 	project, err := ResolveProject(project)
+	if err != nil {
+		return Ticket{}, err
+	}
+	// Read before the transaction so git never runs while it is open.
+	base, err := projectHead(context.Background(), project)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -1234,7 +1251,7 @@ func claimNext(project string) (Ticket, error) {
 	if n == 0 {
 		return Ticket{}, errors.New("ticket already claimed")
 	}
-	if err := recordEvent(tx, id, "claim", map[string]string{"status": "in_progress"}); err != nil {
+	if err := recordEvent(tx, id, "claim", claimEvent{Status: "in_progress", Base: base}); err != nil {
 		return Ticket{}, err
 	}
 
@@ -1257,6 +1274,14 @@ func claimNext(project string) (Ticket, error) {
 }
 
 func transitionOpenTicket(id string, status string) (Ticket, error) {
+	current, err := Show(id)
+	if err != nil {
+		return Ticket{}, err
+	}
+	base, err := projectHead(context.Background(), current.Project)
+	if err != nil {
+		return Ticket{}, err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return Ticket{}, err
@@ -1270,7 +1295,7 @@ func transitionOpenTicket(id string, status string) (Ticket, error) {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return Ticket{}, errors.New("ticket already claimed")
 	}
-	if err := recordEvent(tx, id, "claim", map[string]string{"status": status}); err != nil {
+	if err := recordEvent(tx, id, "claim", claimEvent{Status: status, Base: base}); err != nil {
 		return Ticket{}, err
 	}
 	ticket, err := scanTicket(tx.QueryRow(`SELECT `+ticketColumns+` FROM tickets WHERE id = ?`, id).Scan)

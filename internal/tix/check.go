@@ -36,9 +36,10 @@ func (r CheckResult) OK() bool {
 	return len(r.OutOfScope) == 0 && len(r.UndeclaredConcepts) == 0
 }
 
-// Check compares the files changed since the merge base with base (committed,
-// uncommitted, and untracked) to the ticket's indexed plan. It fails when the
-// plan changed on disk since it was indexed.
+// Check compares the files changed since the merge base with base, or since the
+// commit recorded at claim when that is older, (committed, uncommitted, and
+// untracked) to the ticket's indexed plan. It fails when the plan changed on
+// disk since it was indexed, or the recorded commit is missing or rebased away.
 func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 	ticket, err := Show(id)
 	if err != nil {
@@ -73,6 +74,21 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 		return CheckResult{}, err
 	}
 	mergeBase = strings.TrimSpace(mergeBase)
+	claimed, err := ClaimBase(id)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	if claimed != "" {
+		if err := verifyBase(ctx, dir, claimed, "HEAD", base); err != nil {
+			return CheckResult{}, err
+		}
+		// The older of the two, so commits made on base since claim count.
+		older, err := git(ctx, dir, "merge-base", mergeBase, claimed)
+		if err != nil {
+			return CheckResult{}, fmt.Errorf("finding diff base: %w", err)
+		}
+		mergeBase = strings.TrimSpace(older)
+	}
 	diffed, err := git(ctx, dir, "diff", "--name-only", "--no-renames", "-z", mergeBase)
 	if err != nil {
 		return CheckResult{}, err

@@ -26,6 +26,9 @@ var claimNextCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := noteMissingBase(ticket.ID); err != nil {
+			return err
+		}
 		if claimNextVerbose && evaluation != nil {
 			fmt.Fprintln(os.Stderr, tix.FormatJevEvaluation(*evaluation))
 		} else if evaluation != nil && evaluation.Mode == tix.JevEnforce && evaluation.Err != nil {

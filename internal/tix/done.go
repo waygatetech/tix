@@ -65,7 +65,8 @@ func headCommit(ctx context.Context, repo string) *doneCommit {
 // hook records a failed done_attempt and leaves the ticket open; a passing one,
 // or no hook, records a pass and closes it, with that checkout's HEAD on the
 // done event. With or without a hook, a plan that is awaiting review or has
-// changed on disk leaves the ticket open.
+// changed on disk leaves the ticket open, as does a base commit from claim that
+// is missing or rebased away. The hook gets that commit in TIX_BASE_SHA.
 func RunDone(ctx context.Context, id string, cwd string) error {
 	ticket, err := Show(id)
 	if err != nil {
@@ -98,6 +99,23 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 		}
 		repo = ticketDir(ctx, repo, prefix, id, legacy)
 	}
+	claimed, err := ClaimBase(id)
+	if err != nil {
+		return err
+	}
+	if claimed != "" {
+		refs := []string{"HEAD"}
+		mainHead, err := projectHead(ctx, ticket.Project)
+		if err != nil {
+			return err
+		}
+		if mainHead != "" {
+			refs = append(refs, mainHead)
+		}
+		if err := verifyBase(ctx, repo, claimed, refs...); err != nil {
+			return err
+		}
+	}
 	attempt := doneAttempt{Result: "pass"}
 	if hook == "" {
 		commit := headCommit(ctx, repo)
@@ -105,6 +123,8 @@ func RunDone(ctx context.Context, id string, cwd string) error {
 	}
 	cmd := exec.CommandContext(ctx, hook, id)
 	cmd.Dir = repo
+	// Set even when empty, so an inherited value never reaches the hook.
+	cmd.Env = append(os.Environ(), baseEnv+"="+claimed)
 	cmd.Stderr = os.Stderr
 	out, runErr := cmd.Output()
 	if len(out) > doneOutputCap {
