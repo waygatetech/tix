@@ -513,6 +513,16 @@ func closeRecording(id string, attempt *doneAttempt, commit *doneCommit, actualL
 	}
 	defer tx.Rollback()
 
+	if override != nil {
+		// Checked here so a close that lands first is not counted again.
+		var status string
+		if err := tx.QueryRow(`SELECT status FROM tickets WHERE id = ?`, id).Scan(&status); err != nil {
+			return fmt.Errorf("checking the status of %s: %w", id, err)
+		}
+		if status == "done" {
+			return fmt.Errorf("ticket %s is already done", id)
+		}
+	}
 	res, err := tx.Exec(`UPDATE tickets SET status = 'done', actual_lines = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, nullableInt(actualLines), id)
 	if err != nil {
 		return fmt.Errorf("update failed: %w", err)
