@@ -13,6 +13,7 @@ paths:
   - internal/tix/commands.go
   - internal/tix/base_test.go
   - internal/tix/audit_test.go
+  - .vet/locks/ti-f28d.json
   - cmd/close.go
   - cmd/projects.go
   - mcp/server_test.go
