@@ -28,12 +28,18 @@ func claimRepo(t *testing.T) (id, repo string, run func(dir string, args ...stri
 	if _, err := Claim(id); err != nil {
 		t.Fatalf("Claim: %v", err)
 	}
-	ref := FormatID("ap", id, nil)
+	planTicket(t, id, repo, "ap")
+	return id, repo, run
+}
+
+// planTicket indexes a tier 0 plan for id from the repo's plans directory.
+func planTicket(t *testing.T, id, repo, key string) {
+	t.Helper()
+	ref := FormatID(key, id, nil)
 	writeFile(t, filepath.Join(repo, "plans", ref+".md"), "---\nticket: "+ref+"\npaths: [\"internal/**\"]\n---\n")
 	if _, err := IndexPlan(context.Background(), id, ""); err != nil {
 		t.Fatalf("IndexPlan: %v", err)
 	}
-	return id, repo, run
 }
 
 func writeFile(t *testing.T, path, body string) {

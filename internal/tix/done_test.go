@@ -188,6 +188,7 @@ func TestRunDoneFromCwdWorktree(t *testing.T) {
 			id := id64
 			ref := FormatID("ac", id, nil)
 			run(repo, "worktree", "add", "-q", filepath.Join(worktreesDir, ref), "-b", ref)
+			planTicket(t, id, repo, "ac")
 			want := tt.want
 			if want == "ticketBranch" {
 				want = ref
@@ -354,6 +355,60 @@ func TestRunDoneRetiersChangedTierZeroPlan(t *testing.T) {
 			}
 			if !tt.wantDone {
 				requireOpen(t, id)
+			}
+		})
+	}
+}
+
+func TestClosingFromElsewhereSeesOwnWorktree(t *testing.T) {
+	tests := []struct {
+		name  string
+		close func(context.Context, string, string) error
+		from  string // worktree the ticket is closed from
+	}{
+		{"done from another ticket's worktree", RunDone, filepath.Join(worktreesDir, "ap-0000")},
+		{"close from another ticket's worktree", CloseNoChange, filepath.Join(worktreesDir, "ap-0000")},
+		{"close from an unrelated worktree", CloseNoChange, "elsewhere"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, ref, repo, run := changeRepo(t)
+			own := addWorktree(run, repo, ref)
+			writeFile(t, filepath.Join(own, "mine.txt"), "uncommitted\n")
+			from := filepath.Join(repo, tt.from)
+			run(repo, "worktree", "add", "-q", from, "-b", "other")
+
+			err := tt.close(context.Background(), id, from)
+			if err == nil || !strings.Contains(err.Error(), "mine.txt") {
+				t.Fatalf("err = %v, want it to list mine.txt", err)
+			}
+		})
+	}
+}
+
+func TestOwnWorkStillCounts(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, ref, repo string, run gitRun)
+	}{
+		{"own branch already merged", func(t *testing.T, ref, repo string, run gitRun) {
+			run(repo, "checkout", "-q", "-b", ref)
+			commitFile(t, run, repo, "mine.txt")
+			run(repo, "checkout", "-q", "main")
+			run(repo, "merge", "-q", "--no-ff", "-m", "merge mine", ref)
+		}},
+		{"empty commit", func(_ *testing.T, _, repo string, run gitRun) {
+			run(repo, "commit", "-q", "--allow-empty", "-m", "empty")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, ref, repo, run := changeRepo(t)
+			tt.change(t, ref, repo, run)
+
+			err := CloseNoChange(context.Background(), id, "")
+			if err == nil || !strings.Contains(err.Error(), "commit ") {
+				t.Fatalf("CloseNoChange err = %v, want it to list a commit", err)
 			}
 		})
 	}

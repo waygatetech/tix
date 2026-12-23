@@ -307,6 +307,8 @@ var migrations = []string{
 	// about what the plan holds now, so unfinished tickets are approved again.
 	`UPDATE tickets SET plan = json_set(plan, '$.review.state', 'awaiting_review')
 	WHERE status NOT IN ('done', 'wontfix') AND json_extract(plan, '$.review.state') = 'approved';`,
+	// gates_required makes done fail while the project's hooks are missing.
+	`ALTER TABLE projects ADD COLUMN gates_required INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // uuidMigration replaces integer ticket ids with UUIDv4 strings, keeping each

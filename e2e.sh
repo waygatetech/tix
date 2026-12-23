@@ -510,6 +510,10 @@ rvgit commit -q --allow-empty -m base
 "$tmp/tix" projects add reverty --key rv --repo-path "$rv" >/dev/null
 add_ticket rv_id "add a ticket to revert" "[P2] revert me" --project reverty "revert me" -b body
 echo x > "$rv/f"
+check "done refuses a changed ticket with no plan" "has no indexed plan" env HOME="$tmp/home" "$tmp/tix" done "$rv_id"
+mkdir -p "$rv/plans"
+printf -- '---\nticket: %s\npaths: ["f"]\n---\n' "$(ref "$rv_id")" >"$rv/plans/$(ref "$rv_id").md"
+env HOME="$tmp/home" "$tmp/tix" plan "$rv_id" >/dev/null
 check "done records the repo's HEAD" "$(ref "$rv_id") done" env HOME="$tmp/home" "$tmp/tix" done "$rv_id"
 check "done event carries the sha" '"branch":"main","dirty":true' "$tmp/tix" show "$rv_id" --events --json --compact
 rvgit add f && rvgit commit -q -m "ticket work"
@@ -544,6 +548,23 @@ check "claim supports JSON field selection" "{\"id\":\"$claim_third\"}" "$tmp/ti
 mkdir -p "$tmp/claim-home"
 HOME="$tmp/claim-home" "$tmp/tix" done "$claim_first" >/dev/null
 check "stats counts cycle time for a claimed ticket" '"cycle_p50_hours"' "$tmp/tix" stats --project claimy --json --compact
+
+# close --no-change verifies the tree; gates required refuses a project with no hooks
+nc="$tmp/nochange-repo"
+mkdir -p "$nc" "$tmp/nochange-home"
+git -C "$nc" init -q -b main
+git -C "$nc" -c user.email=t@example.com -c user.name=t commit -q --allow-empty -m base
+"$tmp/tix" projects add nochange --key nc --repo-path "$nc" >/dev/null
+nc_id=$("$tmp/tix" add --project nochange "decide something" -b body --json --compact --fields id | sed -E 's/^\{"id":"([^"]+)"\}$/\1/')
+"$tmp/tix" claim "$nc_id" >/dev/null
+check "edit refuses to set done" "edit cannot set status done" "$tmp/tix" edit "$nc_id" --status done
+check "close needs --no-change" "close needs --no-change" "$tmp/tix" close "$nc_id"
+echo x >"$nc/dirty"
+check "close --no-change refuses a dirty tree" "untracked dirty" env HOME="$tmp/nochange-home" "$tmp/tix" close "$nc_id" --no-change
+rm "$nc/dirty"
+check "set-gates requires gates" "nochange gates required" "$tmp/tix" projects set-gates nochange required
+check "done names a missing hook" "has no plan-hook" env HOME="$tmp/nochange-home" "$tmp/tix" done "$nc_id"
+check "close --no-change closes an unchanged ticket" "$(ref "$nc_id") done" env HOME="$tmp/nochange-home" "$tmp/tix" close "$nc_id" --no-change
 
 # web: the dashboard is the one view that needs every project at once, and its
 # page is a template the compiler cannot check, so serve it for real and look

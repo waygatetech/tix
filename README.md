@@ -100,7 +100,9 @@ tix stale --project acme
 - `tix projects set-max-active NAME N` — cap how many of a project's tickets can be in progress before `claim-next` refuses another. `0` removes the project's cap.
 - `tix bump [id] [priority] [--project NAME]` — change a ticket's priority.
 - `tix edit [id] [--depends-on ID] [--no-dependencies] ...` — edit a ticket. `--depends-on` replaces the ticket's dependency set; repeat or comma-separate it for multiple dependencies.
-- `tix done [id] [--project NAME]` — mark a ticket done.
+- `tix done [id] [--project NAME]` — mark a ticket done. In a git-backed project, a ticket that changed anything since claim needs an indexed plan. `tix edit --status done` is refused.
+- `tix close ID --no-change [--project NAME]` — close a ticket that needed no change, such as a decision. It refuses if the ticket has commits, or uncommitted or untracked files, since claim. Other tickets' merge commits don't count, but work fast-forwarded, squashed or rebased onto the default branch does. A plan awaiting review also refuses it, and no hook runs.
+- `tix projects set-gates NAME required|optional` — with `required`, `done` fails while the project has no `plan-hook` or no `done-hook`. The default is `optional`.
 - `tix rm [id] --project NAME` — remove a ticket from a project.
 - `tix prefix [project] [prefix]` — show ticket ID prefixes, or pin one for a project.
 - `tix web [--port N] [--global]` — serve the cross-project dashboard at `http://localhost:7433`.
@@ -325,7 +327,7 @@ For work that needs scoping, the loop grows a plan:
 3. **Plan** — write `plans/<key>-ID.md` with `concepts`, `new_concepts`, and `paths` frontmatter, then `tix plan ID` to index it and lease its concepts.
 4. **Approve** — if a plan hook tiers it 1 or higher, `tix plan` exits 3 until a human runs `tix approve ID` (`--actor` records who says they are approving). The approval covers the plan file and the ticket's title, body, parent and dependencies: changing any of them, apart from line endings and trailing whitespace, sends the plan back to review. `tix check` and `tix done` read the plan file again, so a change made without `tix plan` is caught: an approved plan returns to review, and a tier 0 plan goes back through the plan hook.
 5. **Implement** — change only files the plan's `paths` cover.
-6. **Done** — `tix done ID`, with `tix check ID` run first (ideally from a done hook) to reject a diff outside the plan. For a ticket worked in a `.worktrees/<key>-ID` git worktree, the check and the done hook run there. `done` refuses a plan awaiting review whether or not a done hook exists, and both commands exit 3 when review is what is missing.
+6. **Done** — `tix done ID`, with `tix check ID` run first (ideally from a done hook) to reject a diff outside the plan. For a ticket worked in a `.worktrees/<key>-ID` git worktree, the check and the done hook run there. `done` refuses a plan awaiting review whether or not a done hook exists, and both commands exit 3 when review is what is missing. A ticket that changed something since claim cannot be done without a plan; one that changed nothing closes with `tix close ID --no-change`.
 
 The guidance stays short on purpose: the commands and hooks enforce the rules.
 

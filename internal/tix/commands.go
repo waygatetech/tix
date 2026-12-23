@@ -1622,6 +1622,29 @@ func Edit(id string, options EditOptions) (Ticket, error) {
 		sets = append(sets, `parent_id = ?`)
 		args = append(args, *options.ParentID)
 	}
+	// claim is recorded when the edit starts work, so the gates have a base.
+	var claim *claimEvent
+	if options.Status != nil && (*options.Status == "done" || *options.Status == "in_progress") {
+		current, err := Show(id)
+		if err != nil {
+			return Ticket{}, err
+		}
+		// Editing other fields of a done ticket may resend its status.
+		if *options.Status == "done" && current.Status != "done" {
+			return Ticket{}, fmt.Errorf("edit cannot set status done; run tix done %s, or tix close %s --no-change if nothing changed", id, id)
+		}
+		if *options.Status == "in_progress" && current.Status != "in_progress" {
+			project := newProject
+			if project == "" {
+				project = current.Project
+			}
+			base, err := projectHead(context.Background(), project)
+			if err != nil {
+				return Ticket{}, err
+			}
+			claim = &claimEvent{Status: *options.Status, Base: base}
+		}
+	}
 	dependencyEdit := options.DependsOnIDs != nil || options.ClearDependencies
 	if len(sets) == 0 && !dependencyEdit {
 		return Ticket{}, errors.New("no fields to update")
@@ -1691,6 +1714,11 @@ func Edit(id string, options EditOptions) (Ticket, error) {
 		}
 		if err := replaceDependencies(tx, id, dependencies); err != nil {
 			return Ticket{}, fmt.Errorf("update dependencies failed: %w", err)
+		}
+	}
+	if claim != nil {
+		if err := recordEvent(tx, id, "claim", claim); err != nil {
+			return Ticket{}, fmt.Errorf("recording claim of %s: %w", id, err)
 		}
 	}
 	after, err := approvalHash(tx, id, nil)
