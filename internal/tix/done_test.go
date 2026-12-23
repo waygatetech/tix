@@ -359,3 +359,31 @@ func TestRunDoneRetiersChangedTierZeroPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnWorkStillCounts(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(t *testing.T, ref, repo string, run gitRun)
+	}{
+		{"own branch already merged", func(t *testing.T, ref, repo string, run gitRun) {
+			run(repo, "checkout", "-q", "-b", ref)
+			commitFile(t, run, repo, "mine.txt")
+			run(repo, "checkout", "-q", "main")
+			run(repo, "merge", "-q", "--no-ff", "-m", "merge mine", ref)
+		}},
+		{"empty commit", func(_ *testing.T, _, repo string, run gitRun) {
+			run(repo, "commit", "-q", "--allow-empty", "-m", "empty")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id, ref, repo, run := changeRepo(t)
+			tt.change(t, ref, repo, run)
+
+			err := CloseNoChange(context.Background(), id, "")
+			if err == nil || !strings.Contains(err.Error(), "commit ") {
+				t.Fatalf("CloseNoChange err = %v, want it to list a commit", err)
+			}
+		})
+	}
+}
