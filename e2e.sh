@@ -721,6 +721,15 @@ epic_ref=$("$tmp/tix" list --project batchy | awk '/epic/ {print $1; exit}')
 check "add-batch links the child to its epic" "child" "$tmp/tix" list --project batchy --parent "$epic_ref"
 check "add-batch reads stdin" "created 3 in batchy" bash -c "'$tmp/tix' add-batch --project batchy < '$tmp/batch-ok.json'"
 
+# a claimed parent with no approved plan stays open after its last child
+printf '{"tickets":[{"title":"held parent","body":"%s"},{"title":"last child","body":"%s","parent_index":0}]}' "$small" "$small" >"$tmp/batch-held.json"
+"$tmp/tix" add-batch --project held --create --file "$tmp/batch-held.json" >/dev/null
+held_parent=$("$tmp/tix" list --project held | awk '/held parent/ {print $1; exit}')
+held_child=$("$tmp/tix" list --project held | awk '/last child/ {print $1; exit}')
+"$tmp/tix" edit "$held_parent" --status in_progress >/dev/null
+check "done says why it left the parent open" "left open: it was claimed and has no approved epic plan" env HOME="$tmp/home" "$tmp/tix" done "$held_child"
+check "the held parent stays in progress" '"status":"in_progress"' "$tmp/tix" show "$held_parent" --json --compact
+
 # backup writes under HOME, so isolate it from the user's real one
 check "backup writes a snapshot" "$tmp/backup-home/.backups/tix/snapshots/tix-" env HOME="$tmp/backup-home" "$tmp/tix" backup
 # the scheduled run, without launchd: install would register a real agent
