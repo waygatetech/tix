@@ -3,8 +3,10 @@ package tix
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sort"
 	"strconv"
@@ -490,7 +492,15 @@ func Done(id string) error {
 // closeTicket marks id done, recording attempt alongside when it came through
 // the done hook, and commit as the done event's data when known. actualLines,
 // when non-nil, is stored as the ticket's measured size.
+//
+// Closing a parent's last unfinished child closes the parent too, unless
+// holdReason says otherwise, in which case the reason is noted on the parent
+// and printed to stderr.
 func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLines *int) error {
+	planPaths, err := ancestorPlanPaths(id)
+	if err != nil {
+		return err
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -517,7 +527,8 @@ func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLine
 	if err := recordEvent(tx, id, "done", data); err != nil {
 		return err
 	}
-	// Closing an epic's last unfinished child closes the epic, and so on up.
+	// held explains why a parent was left open, which also ends the climb.
+	held := ""
 	for doneID := id; ; {
 		if err := unblockDependents(tx, doneID); err != nil {
 			return err
@@ -538,6 +549,18 @@ func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLine
 		if err != nil {
 			return fmt.Errorf("close parent failed: %w", err)
 		}
+		reason, err := holdReason(tx, parentID, planPaths[parentID])
+		if err != nil {
+			return fmt.Errorf("checking whether to close parent %s: %w", parentID, err)
+		}
+		if reason != "" {
+			held = fmt.Sprintf("parent %s left open: %s", parentID, reason)
+			note := fmt.Sprintf("Left open when its last child %s closed: %s.", doneID, reason)
+			if err := recordEvent(tx, parentID, "note", map[string]string{"body": note}); err != nil {
+				return err
+			}
+			break
+		}
 		if _, err := tx.Exec(`UPDATE tickets SET status = 'done', updated_at = CURRENT_TIMESTAMP WHERE id = ?`, parentID); err != nil {
 			return fmt.Errorf("close parent failed: %w", err)
 		}
@@ -546,7 +569,91 @@ func closeTicket(id string, attempt *doneAttempt, commit *doneCommit, actualLine
 		}
 		doneID = parentID
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing close of %s: %w", id, err)
+	}
+	if held != "" {
+		fmt.Fprintln(os.Stderr, held)
+	}
+	return nil
+}
+
+// ancestorPlanPaths maps each planned ancestor of id to its plan's default path
+// in the main checkout. An epic planned in a worktree has an indexed path that
+// disappears with the worktree. It runs before the close transaction because the
+// database has a single connection.
+func ancestorPlanPaths(id string) (map[string]string, error) {
+	ticket, err := Show(id)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]string{}
+	seen := map[string]bool{id: true}
+	for ticket.ParentID != nil && !seen[*ticket.ParentID] {
+		seen[*ticket.ParentID] = true
+		if ticket, err = Show(*ticket.ParentID); err != nil {
+			return nil, fmt.Errorf("loading parent of %s: %w", id, err)
+		}
+		if ticket.Plan == nil {
+			continue
+		}
+		// A project without a repo has no default path; holdReason then
+		// reports the indexed path as unreadable.
+		if path, err := DefaultPlanPath(ticket); err == nil {
+			paths[ticket.ID] = path
+		}
+	}
+	return paths, nil
+}
+
+// holdReason says why the parent id must not close with its last child, or ""
+// when it may: it was never claimed, or its plan is approved. Any plan it has
+// must also be unchanged since it was indexed and not awaiting review. A plan
+// missing from its indexed path is read from fallback.
+func holdReason(tx *sql.Tx, id string, fallback string) (string, error) {
+	var claimed bool
+	var raw sql.NullString
+	// tix edit --status in_progress records no claim event, hence the status.
+	if err := tx.QueryRow(`
+		SELECT status = 'in_progress' OR EXISTS (
+			SELECT 1 FROM ticket_events WHERE ticket_id = tickets.id AND event = 'claim'
+		), plan FROM tickets WHERE id = ?`, id).Scan(&claimed, &raw); err != nil {
+		return "", fmt.Errorf("loading claim and plan: %w", err)
+	}
+	const unapproved = "it was claimed and has no approved epic plan"
+	if !raw.Valid {
+		if claimed {
+			return unapproved, nil
+		}
+		return "", nil
+	}
+	var plan Plan
+	if err := json.Unmarshal([]byte(raw.String), &plan); err != nil {
+		return "", fmt.Errorf("decoding cached plan: %w", err)
+	}
+	switch {
+	case plan.Review == nil:
+		return "its plan was never reviewed; run tix plan on it", nil
+	case plan.Review.State == ReviewAwaiting:
+		return "its plan awaits review", nil
+	case claimed && plan.Review.State != ReviewApproved:
+		return unapproved, nil
+	}
+	data, err := os.ReadFile(plan.Path)
+	if errors.Is(err, fs.ErrNotExist) && fallback != "" {
+		data, err = os.ReadFile(fallback)
+	}
+	if err != nil {
+		return fmt.Sprintf("its plan cannot be read: %v", err), nil
+	}
+	hash, err := approvalHash(tx, id, data)
+	if err != nil {
+		return "", err
+	}
+	if plan.Review.Hash != hash {
+		return "its plan or ticket changed since it was indexed", nil
+	}
+	return "", nil
 }
 
 // unblockDependents reopens blocked tickets whose last unfinished dependency
