@@ -26,15 +26,34 @@ var claimCmd = &cobra.Command{
 		if err := requireProjectMatch(ticket, project); err != nil {
 			return err
 		}
-		ticket, err = tix.Claim(id)
+		claim := tix.Claim
+		if claimOverCap {
+			claim = tix.ClaimOverCap
+		}
+		ticket, err = claim(id)
 		if err != nil {
 			return capacityExit(err)
 		}
+		noteMissingBase(ticket.ID)
 		if jsonOutput {
 			return printJSON(ticket, compactOutput, fieldsOutput)
 		}
 		return printClaimed(ticket)
 	},
+}
+
+var claimOverCap bool
+
+// noteMissingBase says on stderr when a claim recorded no commit for the gates
+// to diff from. The ticket is already claimed, so a failure here only warns.
+func noteMissingBase(id string) {
+	base, err := tix.ClaimBase(id)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "warning: reading the recorded base commit: %v\n", err)
+	case base == "":
+		fmt.Fprintln(os.Stderr, "note: no base commit recorded; the project has no git checkout with a commit")
+	}
 }
 
 // capacityExit lists what is waiting on review and returns the at-capacity
@@ -80,5 +99,6 @@ func init() {
 	claimCmd.Flags().BoolVar(&jsonOutput, "json", false, "output ticket as JSON")
 	claimCmd.Flags().BoolVar(&compactOutput, "compact", false, "minify JSON output")
 	claimCmd.Flags().StringVar(&fieldsOutput, "fields", "", "comma-separated JSON fields to include")
+	claimCmd.Flags().BoolVar(&claimOverCap, "over-cap", false, "claim even when the active-work cap is reached")
 	rootCmd.AddCommand(claimCmd)
 }

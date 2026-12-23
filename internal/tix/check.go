@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -36,9 +37,10 @@ func (r CheckResult) OK() bool {
 	return len(r.OutOfScope) == 0 && len(r.UndeclaredConcepts) == 0
 }
 
-// Check compares the files changed since the merge base with base (committed,
-// uncommitted, and untracked) to the ticket's indexed plan. It fails when the
-// plan changed on disk since it was indexed.
+// Check compares the files changed since the merge base with base, or since the
+// commit recorded at claim when that is older, (committed, uncommitted, and
+// untracked) to the ticket's indexed plan. It fails when the plan changed on
+// disk since it was indexed, or the recorded commit is missing or rebased away.
 func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 	ticket, err := Show(id)
 	if err != nil {
@@ -73,6 +75,26 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 		return CheckResult{}, err
 	}
 	mergeBase = strings.TrimSpace(mergeBase)
+	claimed, err := ClaimBase(id)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	var direct []string // commits made straight on base since claim
+	if claimed != "" {
+		if err := verifyBase(ctx, dir, claimed, "HEAD", base); err != nil {
+			return CheckResult{}, err
+		}
+		// The older of the two, so commits made on base since claim count.
+		older, err := git(ctx, dir, "merge-base", mergeBase, claimed)
+		if err != nil {
+			return CheckResult{}, fmt.Errorf("finding diff base: %w", err)
+		}
+		mergeBase = strings.TrimSpace(older)
+		// A worktree cut before them does not hold these commits.
+		if direct, err = directCommits(ctx, dir, claimed, base); err != nil {
+			return CheckResult{}, err
+		}
+	}
 	diffed, err := git(ctx, dir, "diff", "--name-only", "--no-renames", "-z", mergeBase)
 	if err != nil {
 		return CheckResult{}, err
@@ -109,6 +131,23 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 		}
 		result.OutOfScope = append(result.OutOfScope, file)
 	}
+	var conceptCommits []string
+	for _, sha := range direct {
+		files, err := commitFiles(ctx, dir, sha)
+		if err != nil {
+			return CheckResult{}, err
+		}
+		for _, file := range files {
+			if file == conceptsFile {
+				conceptCommits = append(conceptCommits, sha)
+			}
+			// Files in the diff above are already judged.
+			if seen[file] || matchAny(exempt, file) || matchAny(plan.Paths, file) || slices.Contains(result.OutOfScope, file) {
+				continue
+			}
+			result.OutOfScope = append(result.OutOfScope, file)
+		}
+	}
 	sort.Strings(result.OutOfScope)
 
 	if seen[conceptsFile] {
@@ -120,6 +159,20 @@ func Check(ctx context.Context, id string, base string) (CheckResult, error) {
 		}
 		if result.UndeclaredConcepts, err = undeclaredConcepts([]byte(before), after, plan.NewConcepts); err != nil {
 			return CheckResult{}, err
+		}
+	}
+	for _, sha := range conceptCommits {
+		// As above, a version that cannot be shown is an empty registry.
+		before, _ := git(ctx, dir, "show", sha+"^:"+conceptsFile)
+		after, _ := git(ctx, dir, "show", sha+":"+conceptsFile)
+		added, err := undeclaredConcepts([]byte(before), []byte(after), plan.NewConcepts)
+		if err != nil {
+			return CheckResult{}, err
+		}
+		for _, concept := range added {
+			if !slices.Contains(result.UndeclaredConcepts, concept) {
+				result.UndeclaredConcepts = append(result.UndeclaredConcepts, concept)
+			}
 		}
 	}
 	return result, nil
