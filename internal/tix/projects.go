@@ -1,6 +1,7 @@
 package tix
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -288,6 +289,29 @@ func SetMaxActive(name string, n int) (string, error) {
 		return "", fmt.Errorf("update project failed: %w", err)
 	}
 	return resolved, nil
+}
+
+// SetGatesRequired sets whether done fails for a project's tickets while its
+// plan or done hook is missing.
+func SetGatesRequired(name string, required bool) (string, error) {
+	resolved, err := ResolveProject(name)
+	if err != nil {
+		return "", err
+	}
+	if _, err := db.Exec(`UPDATE projects SET gates_required = ? WHERE name = ?`, required, resolved); err != nil {
+		return "", fmt.Errorf("setting gates of project %s: %w", resolved, err)
+	}
+	return resolved, nil
+}
+
+// gatesRequired is false for a project with no row.
+func gatesRequired(project string) (bool, error) {
+	var required bool
+	err := db.QueryRow(`SELECT gates_required FROM projects WHERE name = ?`, project).Scan(&required)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("reading gates of project %s: %w", project, err)
+	}
+	return required, nil
 }
 
 // unknownProjectError explains what to type instead of the name that missed.

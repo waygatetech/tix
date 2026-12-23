@@ -697,10 +697,7 @@ func TestToolsRenderPlainText(t *testing.T) {
 	}
 
 	numberTickets(t)
-	done := "done"
-	if _, _, err := editTool(ctx, nil, editArgs{ID: "2", Status: &done}); err != nil {
-		t.Fatalf("editTool: %v", err)
-	}
+	closeTicket(t, "2")
 	res, _, err = listTool(ctx, nil, listArgs{Project: "acme", All: true})
 	if err != nil {
 		t.Fatalf("listTool: %v", err)
@@ -828,10 +825,7 @@ func TestListFiltersAndLimits(t *testing.T) {
 		}
 	}
 	numberTickets(t)
-	done := "done"
-	if _, _, err := editTool(ctx, nil, editArgs{ID: "2", Status: &done}); err != nil {
-		t.Fatalf("editTool: %v", err)
-	}
+	closeTicket(t, "2")
 
 	for _, tc := range []struct {
 		name string
@@ -895,10 +889,7 @@ func TestSearchToolFindsTicketsInAnyStatus(t *testing.T) {
 		t.Fatalf("addBatchTool: %v", err)
 	}
 	numberTickets(t)
-	done := "done"
-	if _, _, err := editTool(ctx, nil, editArgs{ID: "2", Status: &done}); err != nil {
-		t.Fatalf("editTool: %v", err)
-	}
+	closeTicket(t, "2")
 
 	for _, tc := range []struct {
 		name string
@@ -1143,5 +1134,17 @@ func TestWarningsDoNotBypassErrorRules(t *testing.T) {
 	_, _, err := addTicket(context.Background(), nil, addArgs{Title: "", Body: "b", Project: "acme", Create: true}, warn)
 	if err == nil || !strings.Contains(err.Error(), "title-required") {
 		t.Fatalf("err = %v, want title-required", err)
+	}
+}
+
+// closeTicket marks a ticket done as setup, past the gates edit cannot skip.
+func closeTicket(t *testing.T, ref string) {
+	t.Helper()
+	id, err := tix.ResolveRef(ref)
+	if err != nil {
+		t.Fatalf("ResolveRef %s: %v", ref, err)
+	}
+	if err := tix.Done(id); err != nil {
+		t.Fatalf("Done %s: %v", ref, err)
 	}
 }

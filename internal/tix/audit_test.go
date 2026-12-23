@@ -46,6 +46,9 @@ func TestAuditRecordsReverts(t *testing.T) {
 				t.Fatalf("Add: %v", err)
 			}
 			id := id64
+			// An untracked plan would mark the recorded commit dirty.
+			writeFile(t, filepath.Join(repo, ".git", "info", "exclude"), "plans/\n")
+			planTicket(t, id, repo, "ac")
 
 			if err := os.WriteFile(filepath.Join(repo, "f"), []byte("x"), 0o644); err != nil {
 				t.Fatal(err)

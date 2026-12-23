@@ -188,6 +188,7 @@ func TestRunDoneFromCwdWorktree(t *testing.T) {
 			id := id64
 			ref := FormatID("ac", id, nil)
 			run(repo, "worktree", "add", "-q", filepath.Join(worktreesDir, ref), "-b", ref)
+			planTicket(t, id, repo, "ac")
 			want := tt.want
 			if want == "ticketBranch" {
 				want = ref

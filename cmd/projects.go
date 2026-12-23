@@ -119,6 +119,26 @@ Set N from tix stats review throughput, not by feel.`,
 	},
 }
 
+var projectsSetGatesCmd = &cobra.Command{
+	Use:   "set-gates NAME required|optional",
+	Short: "Require a project's hooks before its tickets can be done",
+	Long: `With gates required, tix done fails while NAME has no plan-hook or no
+done-hook, in its repo's .tix directory or ~/.tix.`,
+	Args:              cobra.ExactArgs(2),
+	PersistentPreRunE: initDB,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if args[1] != "required" && args[1] != "optional" {
+			return fmt.Errorf("gates must be required or optional, got %q", args[1])
+		}
+		resolved, err := tix.SetGatesRequired(args[0], args[1] == "required")
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%s gates %s\n", resolved, args[1])
+		return nil
+	},
+}
+
 // absRepoPath stores repo paths absolute: a relative one means whatever
 // directory it was typed in, which is exactly the thing the stored path is
 // supposed to answer.
@@ -142,5 +162,6 @@ func init() {
 	projectsCmd.AddCommand(projectsAddCmd)
 	projectsCmd.AddCommand(projectsSetRepoPathCmd)
 	projectsCmd.AddCommand(projectsSetMaxActiveCmd)
+	projectsCmd.AddCommand(projectsSetGatesCmd)
 	rootCmd.AddCommand(projectsCmd)
 }
