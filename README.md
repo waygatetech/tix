@@ -102,6 +102,7 @@ tix stale --project acme
 - `tix edit [id] [--depends-on ID] [--no-dependencies] ...` — edit a ticket. `--depends-on` replaces the ticket's dependency set; repeat or comma-separate it for multiple dependencies.
 - `tix done [id] [--project NAME]` — mark a ticket done. In a git-backed project, a ticket that changed anything since claim needs an indexed plan. `tix edit --status done` is refused.
 - `tix close ID --no-change [--project NAME]` — close a ticket that needed no change, such as a decision. It refuses if the ticket has commits, or uncommitted or untracked files, since claim. Other tickets' merge commits don't count, but work fast-forwarded, squashed or rebased onto the default branch does. A plan awaiting review also refuses it, and no hook runs.
+- `tix override ID --reason TEXT [--project NAME]` — close a ticket without any gate, using the operator's secret. See [Override](#override).
 - `tix projects set-gates NAME required|optional` — with `required`, `done` fails while the project has no `plan-hook` or no `done-hook`. The default is `optional`.
 - `tix rm [id] --project NAME` — remove a ticket from a project.
 - `tix prefix [project] [prefix]` — show ticket ID prefixes, or pin one for a project.
@@ -115,6 +116,24 @@ tix stale --project acme
 - `tix init-agent PROJECT [--db PATH]` — append idempotent `tix` workflow guidance to `AGENTS.md` and `CLAUDE.md` at the current Git repository root (or the current directory), so coding agents know how to use `tix` in this repo.
 
 Priorities sort ascending, so `P0` appears before `P2`. Tickets with the same priority keep insertion order.
+
+### Override
+
+`tix override ID --reason TEXT` closes a ticket when the gates are wrong or in the way. It asks for a secret at a terminal (it cannot be piped in), records an `override` event with the reason and your OS user, and then closes the ticket as `done`, which unblocks its dependents. `tix stats` counts overrides, and `tix events --kind override` lists them.
+
+Set the secret up once. Use a long random passphrase, such as six or more random words: the hash file is readable by everyone, so a guessable secret can be found offline. These commands work in bash and zsh, and keep the secret out of your shell history:
+
+```sh
+sudo mkdir -p /etc/tix
+read -rs SECRET   # type the passphrase, then press Return
+printf %s "$SECRET" | shasum -a 256 | sudo tee /etc/tix/override.sha256
+sudo chmod 644 /etc/tix/override.sha256
+unset SECRET
+```
+
+tix refuses the file unless root owns it and every directory above it, and you cannot write any of them. Running `tix override` as root is refused for the same reason.
+
+This gives attribution, not prevention. The database is your own file, so anything running as you can still edit it directly, for example with `sqlite3`, and leave no event. If you use a coding agent, also deny it `tix override` in its permission settings.
 
 ### Dependencies
 

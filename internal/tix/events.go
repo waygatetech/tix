@@ -77,7 +77,7 @@ func Notes(id string) ([]NoteEntry, error) {
 
 // EventKinds lists every event kind tix records, for validating --kind.
 func EventKinds() []string {
-	return []string{"claim", "plan", "approve", "done_attempt", "done", "reject", "reopen", "reverted", "note"}
+	return []string{"claim", "plan", "approve", "done_attempt", "done", "override", "reject", "reopen", "reverted", "note"}
 }
 
 // EventsQuery filters events across tickets. Empty Project or Kinds match all.

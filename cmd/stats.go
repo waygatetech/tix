@@ -101,7 +101,8 @@ func printStats(w io.Writer, stats tix.Stats) error {
 			fmt.Fprintf(w, "%s: %s\n", breakdown.label, joinCounts(breakdown.counts))
 		}
 	}
-	fmt.Fprintf(w, "splits: %s of %d filed\n", countRate(stats.Total.Splits, stats.Total.SplitRate), stats.Total.Filed)
+	fmt.Fprintf(w, "overrides: %d\n", stats.Total.Overrides)
+	fmt.Fprintf(w, "splits:%s of %d filed\n", countRate(stats.Total.Splits, stats.Total.SplitRate), stats.Total.Filed)
 	fmt.Fprintf(w, "estimates: median actual/estimated %.2fx, %.0f%% over 2x, from %d tickets (%d skipped)\n",
 		stats.Total.EstimateRatioMedian, stats.Total.Over2xShare*100,
 		stats.Total.EstimateEligible, stats.Total.EstimateSkipped)

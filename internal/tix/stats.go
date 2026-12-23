@@ -43,6 +43,7 @@ type StatsGroup struct {
 	Key                 string         `json:"key"`
 	Tickets             int            `json:"tickets"`
 	Done                int            `json:"done"`
+	Overrides           int            `json:"overrides"`
 	CycleP50Hours       *float64       `json:"cycle_p50_hours,omitempty"`
 	CycleP90Hours       *float64       `json:"cycle_p90_hours,omitempty"`
 	DoneFailures        int            `json:"done_failures"`
@@ -245,6 +246,8 @@ func newStatsGroup(key string) *StatsGroup {
 func (g *StatsGroup) add(e statsEvent, st *statsTicket, cycle, awaited float64) {
 	g.tickets[e.ticketID] = true
 	switch e.event {
+	case "override":
+		g.Overrides++
 	case "done":
 		g.Done++
 		if cycle >= 0 {
