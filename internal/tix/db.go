@@ -303,6 +303,10 @@ var migrations = []string{
 	// calibration never mixes guesses in with measurements.
 	`ALTER TABLE tickets ADD COLUMN estimated_lines INTEGER;
 	ALTER TABLE tickets ADD COLUMN actual_lines INTEGER;`,
+	// Approvals made before they were bound to a content hash say nothing
+	// about what the plan holds now, so unfinished tickets are approved again.
+	`UPDATE tickets SET plan = json_set(plan, '$.review.state', 'awaiting_review')
+	WHERE status NOT IN ('done', 'wontfix') AND json_extract(plan, '$.review.state') = 'approved';`,
 }
 
 // uuidMigration replaces integer ticket ids with UUIDv4 strings, keeping each

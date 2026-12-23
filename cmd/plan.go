@@ -57,6 +57,8 @@ exits 3 until "tix approve" records a human ruling. No hook means tier 0.`,
 	},
 }
 
+var approveActor string
+
 var approveCmd = &cobra.Command{
 	Use:               "approve [id]",
 	Short:             "Record a human approval of a ticket's plan awaiting review",
@@ -74,7 +76,7 @@ var approveCmd = &cobra.Command{
 		if err := requireProjectMatch(ticket, project); err != nil {
 			return err
 		}
-		if _, err := tix.Approve(cmd.Context(), id); err != nil {
+		if _, err := tix.Approve(cmd.Context(), id, approveActor); err != nil {
 			return err
 		}
 		fmt.Printf("approved plan for %s\n", args[0])
@@ -211,5 +213,6 @@ func init() {
 	rootCmd.AddCommand(planCmd)
 
 	approveCmd.Flags().StringVarP(&project, "project", "p", "", "project the ticket must belong to (errors on mismatch)")
+	approveCmd.Flags().StringVar(&approveActor, "actor", "", "who is approving, recorded as reported (the OS user is always recorded)")
 	rootCmd.AddCommand(approveCmd)
 }

@@ -659,3 +659,37 @@ func TestDependenciesOrderByCreatedAt(t *testing.T) {
 		t.Errorf("dependencies = %v, want [%s %s] (created_at order)", deps, second, first)
 	}
 }
+
+func TestApprovalHashMigrationResetsUnfinishedApprovals(t *testing.T) {
+	reset := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "$.review.state") })
+	if reset < 0 {
+		t.Fatal("approval reset migration is not in migrations")
+	}
+	seedLegacyDB(t, reset, `
+		INSERT INTO projects (name) VALUES ('acme');
+		INSERT INTO tickets (id, title, status, project, plan) VALUES
+			('open', 't', 'open', 'acme', '{"review":{"tier":1,"state":"approved"}}'),
+			('deferred', 't', 'deferred', 'acme', '{"review":{"tier":1,"state":"approved"}}'),
+			('done', 't', 'done', 'acme', '{"review":{"tier":1,"state":"approved"}}'),
+			('wontfix', 't', 'wontfix', 'acme', '{"review":{"tier":1,"state":"approved"}}'),
+			('tier0', 't', 'open', 'acme', '{"review":{"tier":0}}');`)
+
+	tests := []struct{ id, want string }{
+		{"open", ReviewAwaiting},
+		{"deferred", ReviewAwaiting},
+		{"done", ReviewApproved},
+		{"wontfix", ReviewApproved},
+		{"tier0", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.id, func(t *testing.T) {
+			plan, err := planFor(tc.id)
+			if err != nil {
+				t.Fatalf("planFor: %v", err)
+			}
+			if plan.Review.State != tc.want {
+				t.Errorf("state = %q, want %q", plan.Review.State, tc.want)
+			}
+		})
+	}
+}

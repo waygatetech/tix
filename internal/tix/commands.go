@@ -1531,6 +1531,15 @@ func Edit(id string, options EditOptions) (Ticket, error) {
 	}
 	defer tx.Rollback()
 
+	// With no plan bytes this hashes only the ticket's side of an approval, so
+	// comparing before and after tells whether the edit touched it.
+	before, err := approvalHash(tx, id, nil)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Ticket{}, noSuchTicket(id)
+	} else if err != nil {
+		return Ticket{}, err
+	}
+
 	args = append(args, id)
 	if len(sets) > 0 {
 		query := `UPDATE tickets SET ` + strings.Join(sets, `, `) + ` WHERE id = ?`
@@ -1552,6 +1561,15 @@ func Edit(id string, options EditOptions) (Ticket, error) {
 			return Ticket{}, fmt.Errorf("update dependencies failed: %w", err)
 		}
 	}
+	after, err := approvalHash(tx, id, nil)
+	if err != nil {
+		return Ticket{}, err
+	}
+	if after != before {
+		if err := revokeApproval(tx, id); err != nil {
+			return Ticket{}, fmt.Errorf("revoking approval of %s: %w", id, err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Ticket{}, err
 	}
@@ -1570,6 +1588,20 @@ func Remove(id string, project string) error {
 	}
 	defer tx.Rollback()
 
+	// Removing a ticket changes what the tickets linked to it were approved
+	// with, so note their content before the links go.
+	linked, err := queryStrings(tx, `SELECT ticket_id FROM ticket_dependencies WHERE depends_on_id = ?
+		UNION SELECT id FROM tickets WHERE parent_id = ?`, id, id)
+	if err != nil {
+		return fmt.Errorf("finding tickets linked to %s: %w", id, err)
+	}
+	before := map[string]string{}
+	for _, other := range linked {
+		if before[other], err = approvalHash(tx, other, nil); err != nil {
+			return err
+		}
+	}
+
 	if _, err := tx.Exec(`DELETE FROM ticket_dependencies WHERE ticket_id = ? OR depends_on_id = ?`, id, id); err != nil {
 		return fmt.Errorf("delete dependencies failed: %w", err)
 	}
@@ -1580,6 +1612,17 @@ func Remove(id string, project string) error {
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return noSuchTicket(id)
+	}
+	for _, other := range linked {
+		after, err := approvalHash(tx, other, nil)
+		if err != nil {
+			return err
+		}
+		if after != before[other] {
+			if err := revokeApproval(tx, other); err != nil {
+				return fmt.Errorf("revoking approval of %s: %w", other, err)
+			}
+		}
 	}
 	return tx.Commit()
 }

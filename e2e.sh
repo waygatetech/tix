@@ -651,6 +651,18 @@ printf '#!/bin/sh\ncat >/dev/null\n[ "$TIX_HOOK" = approve ]\n' >"$sbx_repo/.tix
 check "approve passes when the approve hook passes" "approved plan" env HOME="$tmp/plan-home" "$tmp/tix" approve "$sp_id"
 check_absent "queue drops an approved plan" "$(ref "$sp_id")" "$tmp/tix" queue
 
+# an approval holds only for the plan and ticket content it was given for
+"$tmp/tix" edit "$sp_id" --priority 1 >/dev/null
+check "priority edit keeps approval" '"state":"approved"' "$tmp/tix" show "$sp_id" --json --compact
+"$tmp/tix" edit "$sp_id" --body "rewritten" >/dev/null
+check "body edit revokes approval" '"state":"awaiting_review"' "$tmp/tix" show "$sp_id" --json --compact
+check_status "approve refuses a ticket changed since it was planned" 1 env HOME="$tmp/plan-home" "$tmp/tix" approve "$sp_id"
+check_status "re-planning the edited ticket awaits review" 3 env HOME="$tmp/plan-home" "$tmp/tix" plan "$sp_id"
+check "approve records the actor" "approved plan" env HOME="$tmp/plan-home" "$tmp/tix" approve "$sp_id" --actor e2e-agent
+check "approve event carries the actor" '"actor":"e2e-agent"' "$tmp/tix" show "$sp_id" --events --json --compact
+echo "more" >>"$sbx_repo/plans/$sp_ref.md"
+check_status "re-planning a changed plan file awaits review" 3 env HOME="$tmp/plan-home" "$tmp/tix" plan "$sp_id"
+
 # add --dry-run runs every add check and writes nothing; --json prints the ticket
 "$tmp/tix" projects add dryrun >/dev/null
 check_status "add --dry-run passes valid input" 0 "$tmp/tix" add --project dryrun "would add" -b "body" --dry-run
