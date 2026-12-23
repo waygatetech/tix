@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,109 @@ func TestHookExtensions(t *testing.T) {
 	}
 }
 
+func TestDefaultPlanHookTriggers(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("the default plan hook needs jq")
+	}
+	hook, err := filepath.Abs("../../hooks/plan-hook")
+	if err != nil {
+		t.Fatal(err)
+	}
+	complexity := func(code string) Trigger { return Trigger{Code: code, Class: ClassComplexity} }
+	judgment := func(code string) Trigger { return Trigger{Code: code, Class: ClassJudgment} }
+	technical := Decision{Q: "a", Category: "technical"}
+	sensitive := []Trigger{judgment("sensitive_path")}
+
+	type test struct {
+		name     string
+		plan     Plan
+		wantTier int
+		want     []Trigger
+	}
+	tests := []test{
+		{"nothing fires", Plan{Concepts: []string{"a"}, Paths: []string{"internal/a.go"}}, 0, nil},
+		{"new concepts", Plan{NewConcepts: []string{"a"}}, 2, []Trigger{complexity("new_concepts")}},
+		{"changed contracts", Plan{ContractsChanged: []string{"api"}}, 2, []Trigger{complexity("contracts_changed")}},
+		{"several concepts", Plan{Concepts: []string{"a", "b"}}, 1, []Trigger{complexity("multiple_concepts")}},
+		{"technical decisions", Plan{Decisions: []Decision{technical, technical}}, 1, []Trigger{complexity("open_decisions")}},
+		{"one product decision", Plan{Decisions: []Decision{technical, {Q: "b", Category: "product"}}}, 1, []Trigger{judgment("open_decisions")}},
+		{"uncategorized decision", Plan{Decisions: []Decision{technical, {Q: "b"}}}, 1, []Trigger{judgment("open_decisions")}},
+	}
+	for _, path := range []string{
+		"db/migrations/**", "internal/auth/token.go", "auth", ".github/workflows/ci.yml", ".tix/**",
+		".vet.yaml", ".claude/settings.json", "AGENTS.md", "docs/CLAUDE.md",
+	} {
+		tests = append(tests, test{"sensitive " + path, Plan{Paths: []string{"a.go", path}}, 2, sensitive})
+	}
+	for _, path := range []string{"internal/author.go", "oauth/x.go", ".tixrc", "MY_AGENTS.md", ".vet.yaml.example"} {
+		tests = append(tests, test{"ordinary " + path, Plan{Paths: []string{path}}, 0, nil})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := runPlanHook(context.Background(), hook, tt.plan, nil)
+			if err != nil {
+				t.Fatalf("runPlanHook: %v", err)
+			}
+			if got.Tier != tt.wantTier || !slices.Equal(got.Triggers, tt.want) {
+				t.Fatalf("tier %d triggers %v, want tier %d triggers %v", got.Tier, got.Triggers, tt.wantTier, tt.want)
+			}
+		})
+	}
+}
+
+func TestPlanHookTriggerOutput(t *testing.T) {
+	unclassified := []Trigger{{Code: "unclassified", Class: ClassJudgment}}
+	tests := []struct {
+		name    string
+		output  string
+		want    []Trigger
+		wantErr bool
+	}{
+		{"tier and reason only", `{"tier":0,"reason":"fine"}`, unclassified, false},
+		{"empty at tier 1", `{"tier":1,"triggers":[]}`, unclassified, false},
+		{"empty at tier 0", `{"tier":0,"triggers":[]}`, nil, false},
+		{"custom code", `{"tier":1,"triggers":[{"code":"large","class":"complexity"}]}`, []Trigger{{"large", ClassComplexity}}, false},
+		{"missing code", `{"tier":1,"triggers":[{"class":"judgment"}]}`, nil, true},
+		{"unknown class", `{"tier":1,"triggers":[{"code":"large","class":"risk"}]}`, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hook := filepath.Join(t.TempDir(), "plan-hook")
+			if err := os.WriteFile(hook, []byte("#!/bin/sh\necho '"+tt.output+"'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			got, err := runPlanHook(context.Background(), hook, Plan{}, nil)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
+			}
+			if !slices.Equal(got.Triggers, tt.want) {
+				t.Fatalf("triggers = %v, want %v", got.Triggers, tt.want)
+			}
+		})
+	}
+}
+
+func TestParsePlanDecisionCategory(t *testing.T) {
+	tests := []struct {
+		category string
+		wantErr  bool
+	}{
+		{"technical", false}, {"product", false}, {"security", false},
+		{"irreversible", false}, {"cosmetic", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.category, func(t *testing.T) {
+			plan, err := ParsePlan([]byte("---\nticket: ti-1\ndecisions: [{q: which, category: " + tt.category + "}]\n---\n"))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want error %v", err, tt.wantErr)
+			}
+			if err == nil && plan.Decisions[0].Category != tt.category {
+				t.Fatalf("category = %q, want %q", plan.Decisions[0].Category, tt.category)
+			}
+		})
+	}
+}
+
 func TestPlanEpic(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		t.Skip("the default plan hook needs jq")
@@ -315,6 +419,7 @@ func TestPlanEpic(t *testing.T) {
 		}, "epic: " + epicRef + "\nconcepts: [auth]\nnew_concepts: [billing]\ncontracts_changed: [api]\n", "", 0, epicRef},
 		{"outside the envelope tiers normally", nil, "epic: " + epicRef + "\nconcepts: [auth]\ncontracts_changed: [schema]\n", "", 2, ""},
 		{"own decisions tier normally", nil, "epic: " + epicRef + "\nconcepts: [auth]\ndecisions: [{q: which}]\n", "", 1, ""},
+		{"sensitive path does not inherit", nil, "epic: " + epicRef + "\nconcepts: [auth]\npaths: [internal/auth/**]\n", "", 2, ""},
 		{"epic that is itself a child", func() error {
 			// Nesting from before the one-level rule: the epic has a parent.
 			_, err := db.Exec(`UPDATE tickets SET parent_id = ? WHERE id = ?`, add(), epic)
@@ -366,6 +471,12 @@ func TestPlanEpic(t *testing.T) {
 			}
 			if step.wantInherited != "" && !strings.Contains(event, `"inherited_from":"`+step.wantInherited+`"`) {
 				t.Fatalf("plan event = %s, want inherited_from %s", event, step.wantInherited)
+			}
+			if !strings.Contains(event, `"hash":"`+got.Review.Hash+`"`) {
+				t.Fatalf("plan event = %s, want the content hash", event)
+			}
+			if step.wantTier == 2 && !strings.Contains(event, `"triggers":[{"code":`) {
+				t.Fatalf("plan event = %s, want triggers", event)
 			}
 		})
 	}

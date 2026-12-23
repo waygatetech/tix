@@ -335,11 +335,15 @@ Hooks are executables tix runs at workflow steps. Each is looked up in the proje
 
 | Hook | When | Input | Env | Exit / output |
 |------|------|-------|-----|---------------|
-| `plan-hook` | `tix plan` | stdin: the plan as JSON | `TIX_HOOK=plan` | Prints `{"tier": 0-2, "reason": "..."}`. Non-zero exit or bad output fails `tix plan`. |
+| `plan-hook` | `tix plan` | stdin: the plan as JSON | `TIX_HOOK=plan` | Prints `{"tier": 0-2, "reason": "...", "triggers": [{"code", "class"}]}`; `triggers` is optional. Non-zero exit or bad output fails `tix plan`. |
 | `approve-hook` | `tix approve` | stdin: `{"ticket": {...}, "plan": {...}}` | `TIX_HOOK=approve` | Non-zero exit fails the approve; the plan stays `awaiting_review`. |
 | `done-hook` | `tix done` | argv: the numeric ticket ID; runs from the ticket's worktree (`.worktrees/<key>-<id>` under the repo, when git lists it as one), else the repo directory | — | Non-zero exit leaves the ticket open. Optional JSON stdout with a `"stage"` names the failing step. |
 
 The plan JSON hooks receive carries tix's fields (`ticket`, `concepts`, `new_concepts`, `paths`, `contracts_changed`, `decisions`, `acceptance`, `epic`, `path`, `review`) plus any other frontmatter keys, such as `tests` or `critique_responses`, passed through as written. tix validates only its own fields and does not cache extension keys on the ticket, so `tix show --json` omits them.
+
+Each trigger says why the plan got its tier, with a `class` of `complexity` or `judgment`. They are stored on the plan's review and its `plan` event, next to the content hash. A hook that prints no `triggers` key, or none at tier 1 or higher, is recorded as `unclassified`, which counts as judgment.
+
+The default `hooks/plan-hook` emits `new_concepts`, `contracts_changed` and `multiple_concepts` (complexity), `sensitive_path` (judgment), and `open_decisions`, which is complexity only when every decision has `category: technical`. A decision's `category` is `technical`, `product`, `security` or `irreversible`; a missing one means judgment. A plan is tier 2, even inside an approved epic, when its `paths` name a `migrations`, `auth`, `.github`, `.tix` or `.claude` directory, or `.vet.yaml`, `AGENTS.md` or `CLAUDE.md`. The match reads the path text, so a broad glob such as `internal/**` does not trigger it. A copy of the hook installed earlier keeps its old rules until you replace it.
 
 A plan can set `epic: <key>-<id>` to work inside another ticket's approved plan. `tix plan` refuses the plan unless that ticket's plan is approved. The hook then receives the epic's frontmatter as `epic` instead of the ref, and the plan ignores concept leases held by the epic. The default `hooks/plan-hook` makes a plan tier 0 when its concepts, new concepts, and contracts all fall within the epic's and it adds no decisions. A tier 0 plan that names an epic records `inherited_from` on its review, and `tix stats --by tier` reports those tickets in an `inherited` row, so you can tell whether the epic's envelope is too loose.
 

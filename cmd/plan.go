@@ -21,8 +21,10 @@ file stays canonical; re-running replaces the cached fields.
 
 If the project has a plan hook (.tix/plan-hook in its repo_path, else
 ~/.tix/plan-hook), it receives the parsed plan as JSON on stdin and prints
-{"tier": 0-2, "reason": "..."}. Tier 1+ leaves the plan awaiting review and
-exits 3 until "tix approve" records a human ruling. No hook means tier 0.`,
+{"tier": 0-2, "reason": "...", "triggers": [{"code": "...", "class": "..."}]}.
+A class is complexity or judgment; triggers are optional. Tier 1+ leaves the
+plan awaiting review and exits 3 until "tix approve" records a human ruling.
+No hook means tier 0.`,
 	Args:              cobra.ExactArgs(1),
 	PersistentPreRunE: initDB,
 	RunE: func(cmd *cobra.Command, args []string) error {
