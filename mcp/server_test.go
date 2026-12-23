@@ -1137,6 +1137,56 @@ func TestWarningsDoNotBypassErrorRules(t *testing.T) {
 	}
 }
 
+func TestEditToolRefusesDone(t *testing.T) {
+	tests := []struct {
+		name  string
+		claim bool
+		want  string
+	}{
+		{"open ticket", false, "open"},
+		{"claimed ticket", true, "in_progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setupTestDB(t)
+			ctx := context.Background()
+			if _, _, err := tix.EnsureProject("acme"); err != nil {
+				t.Fatalf("EnsureProject: %v", err)
+			}
+			id, err := tix.Add("fix login", "body", 1, "acme", nil)
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if tt.claim {
+				if _, err := tix.Claim(id); err != nil {
+					t.Fatalf("Claim: %v", err)
+				}
+			}
+
+			res, err := connect(t, ctx).CallTool(ctx, &mcpsdk.CallToolParams{
+				Name:      "tix_edit",
+				Arguments: map[string]any{"id": id, "status": "done", "title": "renamed"},
+			})
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			if !res.IsError {
+				t.Fatalf("tix_edit moved the ticket to done: %s", resultText(t, res))
+			}
+			if got := resultText(t, res); !strings.Contains(got, "tix done") {
+				t.Errorf("error = %q, want it to name `tix done`", got)
+			}
+			ticket, err := tix.Show(id)
+			if err != nil {
+				t.Fatalf("Show: %v", err)
+			}
+			if ticket.Status != tt.want || ticket.Title != "fix login" {
+				t.Fatalf("ticket = %q %q, want it unchanged as %q %q", ticket.Status, ticket.Title, tt.want, "fix login")
+			}
+		})
+	}
+}
+
 // closeTicket marks a ticket done as setup, past the gates edit cannot skip.
 func closeTicket(t *testing.T, ref string) {
 	t.Helper()

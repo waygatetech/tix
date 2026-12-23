@@ -1,0 +1,14 @@
+{
+  "ticket": "ti-9926",
+  "head": "f3caa929116fb11d62d3df0487556496ad8427fd",
+  "tests": [
+    "internal/tix/override_test.go",
+    "cmd/web_test.go",
+    "mcp/server_test.go"
+  ],
+  "files": {
+    "cmd/web_test.go": "527b8972564e243c6615923a5fb922356cdef867f696cbc63eb6084f0cdc51a8",
+    "internal/tix/override_test.go": "cde2d3769892af9bdfdc1037293281ca410c13fb1e13f8e20f4c60b3fa758585",
+    "mcp/server_test.go": "bb4d3a723e775a95879bf166f740670156e6ac9d35698df94f3cf194f990e85d"
+  }
+}
